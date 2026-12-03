@@ -1,0 +1,465 @@
+"use client";
+
+import React, { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Camera, Trash2, WifiOff } from "lucide-react";
+import { MobileShell } from "@/components/MobileShell";
+import { useApp } from "@/lib/store/AppContext";
+import { PointType, RfiAttachment } from "@/lib/types";
+
+const ACTIVITY_OPTIONS = [
+  "Structure",
+  "Architecture",
+  "Electrical",
+  "Plumbing",
+  "HVAC",
+  "Masonry",
+  "Finishing",
+  "External",
+  "Other",
+] as const;
+
+function MobileRaiseRfiInner() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const projectId = searchParams.get("projectId") ?? "prj-res";
+  const rfiId = searchParams.get("rfiId") ?? undefined;
+
+  const { projects, rfis, wbsNodes, currentUser, createOrUpdateDraftRfi } = useApp();
+  const project = projects.find((p) => p.id === projectId) ?? projects[0];
+  const existingRfi = rfiId ? rfis.find((r) => r.id === rfiId) : undefined;
+  const existingRev = existingRfi?.revisions.find(
+    (r) => r.revisionNo === existingRfi.currentRevision
+  );
+  const prevRev =
+    existingRfi && existingRfi.currentRevision > 1
+      ? existingRfi.revisions.find(
+          (r) => r.revisionNo === existingRfi.currentRevision - 1
+        )
+      : undefined;
+
+  const towers = wbsNodes.filter(
+    (n) => n.projectId === project?.id && n.levelType === "Tower"
+  );
+  const getFloorsForTowerName = (towerName: string) => {
+    const tw = towers.find((t) => t.name === towerName);
+    if (!tw) return [];
+    return wbsNodes.filter(
+      (n) =>
+        n.projectId === project?.id &&
+        n.levelType === "Floor" &&
+        n.parentId === tw.id
+    );
+  };
+
+  const defaultTower = existingRev?.tower ?? towers[0]?.name ?? "Tower A";
+  const defaultFloor =
+    existingRev?.floor ?? getFloorsForTowerName(defaultTower)[0]?.name ?? "";
+
+  const [tower, setTower] = useState(defaultTower);
+  const [floor, setFloor] = useState(defaultFloor);
+  const [subLocation, setSubLocation] = useState(existingRev?.subLocation ?? "");
+  const [element, setElement] = useState(existingRev?.element ?? "");
+
+  const isStd = existingRev
+    ? ACTIVITY_OPTIONS.includes(
+        existingRev.discipline as (typeof ACTIVITY_OPTIONS)[number]
+      ) && existingRev.discipline !== "Other"
+    : true;
+  const [activity, setActivity] = useState(
+    existingRev ? (isStd ? existingRev.discipline : "Other") : "Structure"
+  );
+  const [otherActivity, setOtherActivity] = useState(
+    existingRev && !isStd ? existingRev.activityName : ""
+  );
+  const [pointType, setPointType] = useState<PointType>(
+    existingRev?.pointType ?? "Hold"
+  );
+  const [workDescription, setWorkDescription] = useState(
+    existingRev?.workDescription ?? ""
+  );
+  const [drawingNumber, setDrawingNumber] = useState(
+    existingRev?.drawingNumber ?? "STR-TA-L04-102 Rev C"
+  );
+  const [requestedAt, setRequestedAt] = useState(() => {
+    if (existingRev?.requestedInspectionAt) {
+      return existingRev.requestedInspectionAt.slice(0, 16);
+    }
+    return new Date(Date.now() + 26 * 3600 * 1000).toISOString().slice(0, 16);
+  });
+  const [declaration, setDeclaration] = useState(
+    existingRev?.declarationAccepted ?? true
+  );
+  const [resubmissionResponse, setResubmissionResponse] = useState(
+    existingRev?.resubmissionResponse ?? ""
+  );
+  const [attachments, setAttachments] = useState<RfiAttachment[]>(
+    existingRev?.attachments ?? []
+  );
+  const [errors, setErrors] = useState<string[]>([]);
+
+  if (!project || !currentUser) {
+    return (
+      <MobileShell title="Raise RFI" backHref="/m/rfis" hideBottomNav>
+        <div className="text-sm text-[#434655]">Please sign in first.</div>
+      </MobileShell>
+    );
+  }
+
+  const currentFloors = getFloorsForTowerName(tower);
+
+  const handleTowerChange = (newTw: string) => {
+    setTower(newTw);
+    const fls = getFloorsForTowerName(newTw);
+    setFloor(fls[0]?.name ?? "");
+  };
+
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    Array.from(files).forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const att: RfiAttachment = {
+          id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: file.name,
+          type: file.type || "image/jpeg",
+          dataUrl: typeof reader.result === "string" ? reader.result : undefined,
+          uploadedAt: new Date().toISOString(),
+          uploadedBy: `${currentUser.firstName} ${currentUser.lastName}`,
+        };
+        setAttachments((prev) => [...prev, att]);
+      };
+      reader.readAsDataURL(file);
+    });
+    e.target.value = "";
+  };
+
+  const handleSave = (submitNow: boolean) => {
+    if (activity === "Other" && !otherActivity.trim()) {
+      setErrors(["Please specify the activity details in the 'Other' text box."]);
+      return;
+    }
+    const resolvedDiscipline = activity === "Other" ? "Other" : activity;
+    const resolvedActivityName =
+      activity === "Other" ? otherActivity.trim() : `${activity} Inspection`;
+
+    const res = createOrUpdateDraftRfi({
+      projectId: project.id,
+      rfiId: existingRfi?.id,
+      submitNow,
+      revision: {
+        tower,
+        floor,
+        subLocation,
+        element: element || subLocation || "Element",
+        discipline: resolvedDiscipline,
+        templateId: `tpl-${resolvedDiscipline.toLowerCase()}`,
+        activityName: resolvedActivityName,
+        pointType,
+        workDescription,
+        drawingNumber,
+        requestedInspectionAt: new Date(requestedAt).toISOString(),
+        siteContactName: `${currentUser.firstName} ${currentUser.lastName}`,
+        siteContactPhone: currentUser.phone,
+        selfCheckedBy: `${currentUser.firstName} ${currentUser.lastName}`,
+        declarationAccepted: declaration,
+        resubmissionResponse,
+        checklistAnswers: [],
+        attachments,
+      },
+    });
+    if (!res.ok) {
+      setErrors(res.errors ?? ["Unable to save RFI"]);
+      return;
+    }
+    router.push(`/m/rfis?projectId=${project.id}`);
+  };
+
+  return (
+    <MobileShell
+      title={
+        existingRfi
+          ? `${existingRfi.rfiNumber} · R${existingRfi.currentRevision}`
+          : "New RFI · Draft"
+      }
+      subtitle="Saved offline ready · Auto-syncs when online"
+      backHref={`/m/rfis?projectId=${project.id}`}
+      projectId={project.id}
+      hideBottomNav
+      rightBadge={<WifiOff className="w-4 h-4 text-[#006A63]" />}
+    >
+      <div className="space-y-4">
+        {prevRev?.officialRemarks && (
+          <div className="p-3 rounded-[6px] bg-[#FEF3C7] border border-[#FCD34D] text-xs text-[#78350F] space-y-1">
+            <div className="font-bold">
+              Returned R{prevRev.revisionNo} by {prevRev.decidedBy ?? "QC"}:
+            </div>
+            <div>{prevRev.officialRemarks}</div>
+          </div>
+        )}
+
+        {errors.length > 0 && (
+          <div className="p-3 rounded-[6px] bg-[#FFDAD6] border border-[#FCA5A5] text-xs text-[#93000A] space-y-1">
+            {errors.map((err) => (
+              <div key={err}>• {err}</div>
+            ))}
+          </div>
+        )}
+
+        {/* 1. Location */}
+        <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4 space-y-3">
+          <div className="text-xs font-bold uppercase tracking-wider text-[#0037B0]">
+            1. Location (WBS)
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-[#434655] mb-1">
+              Tower / Zone
+            </label>
+            <select
+              value={tower}
+              onChange={(e) => handleTowerChange(e.target.value)}
+              className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
+            >
+              {towers.map((t) => (
+                <option key={t.id} value={t.name}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-[#434655] mb-1">
+              Floor / Level
+            </label>
+            <select
+              value={floor}
+              onChange={(e) => setFloor(e.target.value)}
+              className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
+            >
+              {currentFloors.map((fl) => (
+                <option key={fl.id} value={fl.name}>
+                  {fl.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-[#434655] mb-1">
+              Sub Location / Grid
+            </label>
+            <input
+              value={subLocation}
+              onChange={(e) => setSubLocation(e.target.value)}
+              placeholder="e.g. Grid B4–C4, Slab S-402"
+              className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+            />
+          </div>
+        </div>
+
+        {/* 2. Activity & Timing */}
+        <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4 space-y-3">
+          <div className="text-xs font-bold uppercase tracking-wider text-[#0037B0]">
+            2. Activity &amp; Timing
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-xs font-bold text-[#434655] mb-1">
+                Activity
+              </label>
+              <select
+                value={activity}
+                onChange={(e) => setActivity(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
+              >
+                {ACTIVITY_OPTIONS.map((a) => (
+                  <option key={a} value={a}>
+                    {a}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#434655] mb-1">
+                Point Type
+              </label>
+              <select
+                value={pointType}
+                onChange={(e) => setPointType(e.target.value as PointType)}
+                className="w-full px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
+              >
+                <option value="Hold">Hold point</option>
+                <option value="Witness">Witness point</option>
+              </select>
+            </div>
+          </div>
+
+          {activity === "Other" && (
+            <input
+              value={otherActivity}
+              onChange={(e) => setOtherActivity(e.target.value)}
+              placeholder="Specify Other Activity *"
+              className="w-full px-3 py-2 rounded-[6px] border border-[#0037B0] text-sm"
+            />
+          )}
+
+          <div>
+            <label className="block text-xs font-bold text-[#434655] mb-1">
+              Activity details
+            </label>
+            <textarea
+              rows={2}
+              value={workDescription}
+              onChange={(e) => setWorkDescription(e.target.value)}
+              placeholder="Describe work ready for inspection..."
+              className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-[#434655] mb-1">
+              Drawing number &amp; revision
+            </label>
+            <input
+              value={drawingNumber}
+              onChange={(e) => setDrawingNumber(e.target.value)}
+              className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] font-mono-tabular text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-[#434655] mb-1">
+              Requested inspection date &amp; time ({project.slaConfig.noticePeriodHours}h notice)
+            </label>
+            <input
+              type="datetime-local"
+              value={requestedAt}
+              onChange={(e) => setRequestedAt(e.target.value)}
+              className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] font-mono-tabular text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-[#434655] mb-1">
+              Element / Member
+            </label>
+            <input
+              value={element}
+              onChange={(e) => setElement(e.target.value)}
+              placeholder="e.g. Slab S-402"
+              className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+            />
+          </div>
+        </div>
+
+        {/* 3. Mandatory Verification Photo */}
+        <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-xs font-bold text-[#191C1E]">
+                Site Verification Photo(s) *
+              </div>
+              <div className="text-[11px] text-[#434655]">
+                Mandatory image to verify completed work
+              </div>
+            </div>
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#006A63] text-white text-xs font-bold cursor-pointer">
+              <Camera className="w-3.5 h-3.5" />
+              Capture
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                multiple
+                onChange={handleImageUpload}
+                className="hidden"
+              />
+            </label>
+          </div>
+          {attachments.length > 0 && (
+            <div className="grid grid-cols-3 gap-2">
+              {attachments.map((att) => (
+                <div key={att.id} className="relative">
+                  {att.dataUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={att.dataUrl}
+                      alt={att.name}
+                      className="w-full h-16 object-cover rounded-[4px] border border-[#C4C5D7]"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAttachments((prev) => prev.filter((a) => a.id !== att.id))
+                    }
+                    className="absolute top-0.5 right-0.5 bg-white/90 rounded p-0.5 text-[#BA1A1A]"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {existingRfi && existingRfi.currentRevision > 1 && (
+          <div className="bg-[#FEF3C7] border border-[#FCD34D] rounded-[8px] p-3.5 space-y-1.5">
+            <label className="block text-xs font-bold text-[#78350F]">
+              Resubmission response (Required for R{existingRfi.currentRevision})
+            </label>
+            <textarea
+              rows={2}
+              value={resubmissionResponse}
+              onChange={(e) => setResubmissionResponse(e.target.value)}
+              placeholder="Explain how the return comments were addressed..."
+              className="w-full px-3 py-2 rounded-[6px] border border-[#FCD34D] bg-white text-sm"
+            />
+          </div>
+        )}
+
+        <label className="flex items-start gap-2 text-xs text-[#191C1E] px-1">
+          <input
+            type="checkbox"
+            checked={declaration}
+            onChange={(e) => setDeclaration(e.target.checked)}
+            className="mt-0.5 rounded border-[#747686] text-[#0037B0]"
+          />
+          <span>
+            Work is complete and self-inspected per drawings and specifications (by{" "}
+            <strong>
+              {currentUser.firstName} {currentUser.lastName}
+            </strong>
+            ).
+          </span>
+        </label>
+      </div>
+
+      {/* Sticky Bottom Action Dock */}
+      <div className="fixed bottom-0 w-full max-w-[430px] bg-[#FFFFFF] border-t border-[#C4C5D7] p-3 grid grid-cols-2 gap-2.5 z-30">
+        <button
+          type="button"
+          onClick={() => handleSave(false)}
+          className="py-2.5 rounded-[6px] border border-[#C4C5D7] text-xs font-bold text-[#191C1E]"
+        >
+          Save draft
+        </button>
+        <button
+          type="button"
+          onClick={() => handleSave(true)}
+          className="py-2.5 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
+        >
+          Submit RFI
+        </button>
+      </div>
+    </MobileShell>
+  );
+}
+
+export default function MobileRaiseRfiPage() {
+  return (
+    <Suspense fallback={<div className="p-4 text-xs">Loading...</div>}>
+      <MobileRaiseRfiInner />
+    </Suspense>
+  );
+}

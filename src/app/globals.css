@@ -1,0 +1,63 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: var(--font-manrope), system-ui, sans-serif;
+  --font-body: var(--font-lato), system-ui, sans-serif;
+  --font-mono: var(--font-red-hat-mono), ui-monospace, monospace;
+
+  --color-primary: #0037B0;
+  --color-primary-container: #1D4ED8;
+  --color-on-primary: #FFFFFF;
+  --color-secondary: #006A63;
+  --color-secondary-container: #99EFE5;
+  --color-on-secondary: #FFFFFF;
+
+  --color-success: #15803D;
+  --color-success-container: #DCFCE7;
+  --color-on-success-container: #14532D;
+
+  --color-warning: #B45309;
+  --color-warning-container: #FEF3C7;
+  --color-on-warning-container: #78350F;
+
+  --color-error: #BA1A1A;
+  --color-error-container: #FFDAD6;
+  --color-on-error-container: #93000A;
+
+  --color-info: #0369A1;
+  --color-info-container: #E0F2FE;
+  --color-on-info-container: #0C4A6E;
+
+  --color-surface: #F7F9FB;
+  --color-surface-low: #F2F4F6;
+  --color-surface-lowest: #FFFFFF;
+  --color-surface-high: #E6E8EA;
+  --color-on-surface: #191C1E;
+  --color-on-surface-variant: #434655;
+  --color-outline: #747686;
+  --color-outline-variant: #C4C5D7;
+}
+
+body {
+  background-color: #F7F9FB;
+  color: #191C1E;
+  font-family: var(--font-lato), system-ui, sans-serif;
+}
+
+h1, h2, h3, h4, .font-headline {
+  font-family: var(--font-manrope), system-ui, sans-serif;
+}
+
+.font-mono-tabular {
+  font-family: var(--font-red-hat-mono), ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #FFFFFF !important;
+  }
+}

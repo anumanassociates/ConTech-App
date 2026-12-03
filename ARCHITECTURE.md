@@ -1,0 +1,262 @@
+# System Architecture & Data Flow — SiteCheck RFI (Anuman App)
+
+**Date:** 3 Dec 2026 · **References:** [PRD.md](file:///h:/My%20Drive/02%20Anuman%20Projects/Anuman%20QC%20App/QC%20App%20Code/PRD.md) · `sitecheck_rfi_design_system.md`
+
+---
+
+## 1. High-Level System Architecture
+
+```mermaid
+flowchart TB
+    subgraph Client["Client Layer (Next.js App Router + Tailwind PWA)"]
+        Web["Desktop Web Workspace\n(Engine, Setup, QC Lead Queue, Inspector Review)"]
+        Mobile["Mobile Field UI\n(Project Hub, Raise RFI, Assign, Decide)"]
+        IDB[("IndexedDB Offline Store\n(Drafts, Checklist Answers, Photo Blobs)")]
+        Mobile <--> IDB
+    end
+
+    subgraph Server["Application & API Layer (Next.js Server Actions / Route Handlers)"]
+        AuthGuard["Auth & Invite Code Verifier"]
+        RFIEngine["RFI Workflow & Validation Engine\n(Notice Period, Lock on Submit, Revisions)"]
+        SLAEngine["SLA Clock Calculator\n(Assignment & Review Clocks)"]
+        PDFGen["PDF Export Generator\n(All Revisions + Audit Trail)"]
+        Notify["Notification Dispatcher\n(Push & Email)"]
+    end
+
+    subgraph Data["Supabase Backend"]
+        SupaAuth["Supabase Auth (JWT)"]
+        PG[("PostgreSQL + Row-Level Security\n(Strict Contractor Org Isolation)")]
+        Storage[("Supabase Storage\n(Inspection Photos, Certs, PDFs)")]
+        Cron["Scheduled SLA Monitor\n(Near-Breach & Breach Escalation)"]
+    end
+
+    Web --> AuthGuard
+    Mobile --> AuthGuard
+    AuthGuard --> SupaAuth
+    Web --> RFIEngine
+    Mobile --> RFIEngine
+    Web --> PDFGen
+    RFIEngine --> SLAEngine
+    RFIEngine --> Notify
+    RFIEngine <--> PG
+    RFIEngine <--> Storage
+    PDFGen --> PG
+    PDFGen --> Storage
+    Cron --> PG
+    Cron --> Notify
+```
+
+### Layer Responsibilities
+- **Client Layer (Next.js + Tailwind):** Single codebase serving both the `240px` left-rail Desktop Web app (`Anuman App`) and the `390px` Mobile PWA (`SiteCheck RFI`). Uses IndexedDB to persist `Draft` RFIs and captured photos offline, syncing to Supabase when online.
+- **Application Layer (Next.js Server Actions / API):** Enforces business rules that cannot be bypassed on the client—invite code validation, 24h notice-period checks, mandatory checklist/photo validation on `Submit`, locking `rfi_revisions` on submission, creating `R(n+1)` on `Return`/`Reject`/`Revoke`, and generating audit PDFs.
+- **Data & Security Layer (Supabase):**
+  - **PostgreSQL + RLS:** Enforces project membership and strict contractor isolation at the database level.
+  - **Storage:** Private buckets with signed URLs for checklist photos and attachments (`Rebar_Mill_Cert_Batch44.pdf`, etc.).
+  - **Scheduled SLA Monitor:** Periodically checks `Submitted`, `Assigned`, and `In Review` RFIs for near-breach (`< 2h left`) and breach escalations.
+
+---
+
+## 2. Core Data Model (ER Diagram)
+
+```mermaid
+erDiagram
+    ORGANIZATIONS ||--o{ COMPANY_PEOPLE : employs
+    ORGANIZATIONS ||--o{ PROJECT_MEMBERS : participates
+    PROJECTS ||--o{ PROJECT_MEMBERS : has
+    PROJECTS ||--o{ WBS_NODES : defines
+    PROJECTS ||--o{ CHECKLIST_TEMPLATES : configures
+    PROJECTS ||--o{ INVITE_CODES : issues
+    PROJECTS ||--o{ RFIS : contains
+
+    COMPANY_PEOPLE ||--o{ PROJECT_MEMBERS : assigned_to
+    RFIS ||--|{ RFI_REVISIONS : versions
+    RFIS ||--o{ RFI_AUDIT_EVENTS : logs
+    RFI_REVISIONS ||--o{ RFI_ATTACHMENTS : includes
+    PROJECTS ||--o{ DELEGATIONS : tracks
+
+    ORGANIZATIONS {
+        uuid id PK
+        text name
+        text type "contractor | qc_team"
+    }
+    COMPANY_PEOPLE {
+        uuid id PK
+        uuid org_id FK
+        text employee_id
+        text first_name
+        text last_name
+        text email
+        text phone
+        text designation "PM | Engineer | Quality Head"
+        text status "Active | In-Active"
+    }
+    PROJECTS {
+        uuid id PK
+        text code
+        text name
+        text client_name
+        text location
+        text currency "INR | USD"
+        text schedule_type
+        date start_date
+        date end_date
+        jsonb sla_config "assign_hrs, review_hrs, warn_hrs, notice_hrs"
+    }
+    INVITE_CODES {
+        uuid id PK
+        text code UK
+        uuid project_id FK
+        uuid org_id FK
+        text role
+        timestamp expires_at
+        uuid used_by FK
+    }
+    RFIS {
+        uuid id PK
+        uuid project_id FK
+        text rfi_number "RFI-0412"
+        int current_revision "1, 2, ..."
+        text status
+        text discipline
+        text point_type "Hold | Witness"
+        uuid wbs_node_id FK
+        text sub_location
+        uuid contractor_org_id FK
+        uuid created_by FK
+        uuid assigned_to FK
+        uuid prerequisite_rfi_id FK
+    }
+    RFI_REVISIONS {
+        uuid id PK
+        uuid rfi_id FK
+        int revision_no
+        text status
+        timestamp requested_inspection_at
+        timestamp submitted_at
+        timestamp assigned_at
+        timestamp review_started_at
+        timestamp decided_at
+        uuid decided_by FK
+        text decision
+        text official_remarks
+        text resubmission_response
+        jsonb checklist_answers
+        boolean is_locked
+    }
+    RFI_AUDIT_EVENTS {
+        uuid id PK
+        uuid rfi_id FK
+        int revision_no
+        text event_type
+        uuid actor_id FK
+        text actor_role
+        uuid actor_org_id FK
+        timestamp server_time
+        timestamp device_time
+        jsonb before_state
+        jsonb after_state
+        text reason
+    }
+```
+
+---
+
+## 3. RFI Workflow & State Flow
+
+```mermaid
+flowchart TD
+    D["Draft\n(Editable, Offline-capable, No SLA)"] -->|Submit + Validation Pass| S["Submitted\n(Locked, Assignment SLA Starts)"]
+    D -->|Discard| X1["Discarded\n(Deleted)"]
+
+    S -->|Contractor Withdraw + Reason| W["Withdrawn\n(Final, Clock Stops)"]
+    S -->|QC Lead Assigns Inspector| A["Assigned\n(Review SLA Starts)"]
+
+    A -->|Contractor Withdraw + Reason| W
+    A -->|QC Lead Reassigns + Reason| A
+    A -->|Inspector Opens RFI| IR["In Review\n(Withdraw Disabled, Review SLA Runs)"]
+
+    IR -->|Decision: Approved| AP["Approved\n(Final)"]
+    IR -->|Decision: Approved with comments| AWC["Approved with comments\n(Final, Non-blocking)"]
+    IR -->|Decision: Returned| RET["Returned\n(Paperwork Incomplete)"]
+    IR -->|Decision: Rejected| REJ["Rejected\n(Workmanship Failed)"]
+
+    AP -->|QC-Side PM Revoke + Reason| REV["Revoked\n(History Preserved)"]
+    AWC -->|QC-Side PM Revoke + Reason| REV
+
+    RET -->|Auto-opens Next Revision| R2["Draft R(n+1)\n(Prefilled + Response Required)"]
+    REJ -->|Auto-opens Next Revision| R2
+    REV -->|Auto-opens Next Revision| R2
+    R2 -->|Resubmit| S
+```
+
+---
+
+## 4. End-to-End Data Flow Sequences
+
+### 4.1 Invite-Code Onboarding & Auth Flow
+```mermaid
+sequenceDiagram
+    actor Admin as Project/Org Admin (Web)
+    actor User as Field Engineer / Inspector (Mobile)
+    participant API as Next.js Server
+    participant DB as Supabase Auth & Postgres
+
+    Admin->>API: Generate Invite Code (Project, Org, Role)
+    API->>DB: Insert into invite_codes
+    Admin-->>User: Share Invite Code
+
+    User->>API: Sign Up (Invite Code, Name, Org, Email, Password)
+    API->>DB: Validate invite_codes (unused & not expired)
+    alt Valid Code
+        API->>DB: Create Supabase Auth user + company_people + project_members
+        API->>DB: Mark invite_code as used
+        API-->>User: Authenticated JWT + Scoped Project Access
+    else Invalid / Expired
+        API-->>User: Reject Sign Up with error
+    end
+```
+
+### 4.2 Offline Draft → Online Sync → Submit → QC Decision
+```mermaid
+sequenceDiagram
+    actor CE as Contractor Engineer (Mobile)
+    participant IDB as IndexedDB (Offline)
+    participant API as Next.js Server Actions
+    participant DB as Supabase Postgres & Storage
+    actor QCL as QC Lead (Web/Mobile)
+    actor QCI as QC Inspector (Web/Mobile)
+
+    Note over CE,IDB: Site has no connectivity
+    CE->>IDB: Create Draft, pick WBS Location, fill Checklist, capture Photos
+    IDB-->>CE: Saved offline · 09:14 (device_time)
+
+    Note over CE,DB: Connectivity returns
+    IDB->>DB: Auto-sync Draft & upload Photo Blobs to Storage
+    CE->>API: Click "Submit RFI"
+    API->>API: Validate required fields, checklist, photos, 24h notice period
+    API->>DB: Lock Revision R1, set status = Submitted, log server_time
+    API-->>QCL: Notify: New RFI in Discipline Queue (Assignment SLA starts)
+
+    QCL->>API: Assign RFI to Inspector (or Self-assign)
+    API->>DB: Set status = Assigned, log Assigned event (Review SLA starts)
+    API-->>QCI: Notify: RFI Assigned
+
+    QCI->>API: Open RFI Detail
+    API->>DB: Set status = In Review, log Review Started (Withdraw now disabled)
+    QCI->>API: Record Decision (Approved / With comments / Returned / Rejected) + Remarks
+    API->>DB: Stop Review SLA, update status, append Audit Event
+    API-->>CE: Notify Contractor of Decision (if Returned/Rejected -> open R2 Draft)
+```
+
+---
+
+## 5. Contractor Isolation & Row-Level Security (RLS) Flow
+
+Every query to `rfis`, `rfi_revisions`, `rfi_attachments`, and `rfi_audit_events` is filtered at the PostgreSQL RLS layer using the authenticated user's `project_members` record:
+
+- **Contractor Users (Engineer, Contractor PM, Contractor Admin):**  
+  `WHERE project_id = user.project_id AND contractor_org_id = user.org_id`  
+  *(Strict isolation: `Apex Infra` cannot read or query `VoltMech MEP` RFIs.)*
+- **QC Team Users (QC Lead, QC Inspector, QC-Side PM):**  
+  `WHERE project_id = user.project_id`  
+  *(Can view all project RFIs; write actions are gated by role: Lead assigns/decides team queue, Inspector decides assigned RFIs, QC-PM revokes approvals.)*
