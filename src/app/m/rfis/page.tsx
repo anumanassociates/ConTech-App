@@ -14,9 +14,13 @@ import { RfiRecord } from "@/lib/types";
 
 function MobileMyRfisInner() {
   const searchParams = useSearchParams();
+  const catParam = searchParams.get("cat");
   const { projects, rfis, currentUser, currentOrg } = useApp();
   const projectId = searchParams.get("projectId") ?? projects[0]?.id ?? "";
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
+  const [catTab, setCatTab] = useState<"all" | "inspection" | "information">(
+    catParam === "information" ? "information" : catParam === "inspection" ? "inspection" : "all"
+  );
   const [filter, setFilter] = useState("All");
 
   if (!project || !currentUser) {
@@ -46,6 +50,11 @@ function MobileMyRfisInner() {
   );
 
   const visible = scoped.filter((r) => {
+    const cur = r.revisions.find((x) => x.revisionNo === r.currentRevision);
+    const cat = cur?.rfiCategory ?? "Request for Inspection";
+    if (catTab === "inspection" && cat !== "Request for Inspection") return false;
+    if (catTab === "information" && cat !== "Request for Information") return false;
+
     if (filter === "All") return true;
     if (filter === "Approved") {
       return r.status === "Approved" || r.status === "Approved with comments";
@@ -69,21 +78,50 @@ function MobileMyRfisInner() {
 
   return (
     <MobileShell
-      title="My RFIs"
+      title={
+        catTab === "information"
+          ? "Information RFIs"
+          : catTab === "inspection"
+          ? "Inspection IRs"
+          : "IR & RFI List"
+      }
       subtitle={`${currentOrg?.name ?? ""} · ${project.name}`}
       backHref="/m"
       projectId={project.id}
       rightBadge={
         <Link
-          href={`/m/raise?projectId=${project.id}`}
+          href={`/m/raise?projectId=${project.id}&cat=${
+            catTab === "information" ? "information" : "inspection"
+          }`}
           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
         >
           <Plus className="w-3.5 h-3.5" />
-          New RFI
+          {catTab === "information" ? "New RFI" : "New IR"}
         </Link>
       }
     >
-      <div className="space-y-4">
+      <div className="space-y-3">
+        {/* Inspection vs Information Category Tabs */}
+        <div className="grid grid-cols-3 gap-1.5">
+          {[
+            { key: "all", label: "All" },
+            { key: "inspection", label: "Inspection (IR)" },
+            { key: "information", label: "Info (RFI)" },
+          ].map((c) => (
+            <button
+              key={c.key}
+              type="button"
+              onClick={() => setCatTab(c.key as "all" | "inspection" | "information")}
+              className={`py-1.5 rounded-[6px] text-[11px] font-bold border ${
+                catTab === c.key
+                  ? "bg-[#191C1E] text-white border-[#191C1E]"
+                  : "bg-white text-[#434655] border-[#C4C5D7]"
+              }`}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
         {/* Filter Chips */}
         <div className="flex gap-1.5 overflow-x-auto pb-1">
           {[

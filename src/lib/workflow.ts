@@ -37,30 +37,47 @@ export function validateRevisionForSubmit(
   } else if (!rev.tower.trim()) {
     errors.push("WBS Location is required.");
   }
-  if (!rev.subLocation.trim()) errors.push("Sub Location / Grid is required.");
   if (!rev.discipline) errors.push("Activity / Discipline is required.");
-  if (!rev.workDescription.trim()) errors.push("Activity details are required.");
-  if (!rev.drawingNumber.trim()) errors.push("Drawing number & revision are required.");
-  if (!rev.requestedInspectionAt) {
-    errors.push("Requested inspection date & time is required.");
-  } else {
-    const reqMs = new Date(rev.requestedInspectionAt).getTime();
-    const minMs = nowMs + slaConfig.noticePeriodHours * 3600 * 1000;
-    if (reqMs < minMs) {
-      errors.push(
-        `Requested inspection time must meet the ${slaConfig.noticePeriodHours}h project notice period.`
-      );
-    }
-  }
-  if (!rev.declarationAccepted) {
-    errors.push("Self-inspection declaration must be checked.");
-  }
+  if (!rev.workDescription.trim()) errors.push("Details / Description is required.");
 
-  const hasImage = rev.attachments.some(
-    (a) => a.type.startsWith("image/") || /\.(png|jpe?g|webp|gif)$/i.test(a.name)
-  );
-  if (!hasImage) {
-    errors.push("At least one inspection photo/image is mandatory to verify the work.");
+  const isInfoRequest = rev.rfiCategory === "Request for Information";
+  if (isInfoRequest) {
+    if (rev.affectsQuantity) {
+      if (!rev.boqItemId) {
+        errors.push("Linked BOQ Item is required when Quantity Impact is enabled.");
+      }
+      if (rev.qtyDelta === undefined || Number.isNaN(rev.qtyDelta) || rev.qtyDelta === 0) {
+        errors.push("Non-zero Quantity Delta (+/-) is required when Quantity Impact is enabled.");
+      }
+      if (!rev.qtyUnit?.trim()) {
+        errors.push("Unit of measurement is required for Quantity Impact.");
+      }
+    }
+  } else {
+    // Inspection Requests (IR): quantity-free, require drawing/grid, 24h notice, self-check & evidence photo
+    if (!rev.subLocation.trim()) errors.push("Sub Location / Grid is required.");
+    if (!rev.drawingNumber.trim()) errors.push("Drawing number & revision are required.");
+    if (!rev.requestedInspectionAt) {
+      errors.push("Requested inspection date & time is required.");
+    } else {
+      const reqMs = new Date(rev.requestedInspectionAt).getTime();
+      const minMs = nowMs + slaConfig.noticePeriodHours * 3600 * 1000;
+      if (reqMs < minMs) {
+        errors.push(
+          `Requested inspection time must meet the ${slaConfig.noticePeriodHours}h project notice period.`
+        );
+      }
+    }
+    if (!rev.declarationAccepted) {
+      errors.push("Self-inspection declaration must be checked.");
+    }
+
+    const hasImage = rev.attachments.some(
+      (a) => a.type.startsWith("image/") || /\.(png|jpe?g|webp|gif)$/i.test(a.name)
+    );
+    if (!hasImage) {
+      errors.push("At least one inspection photo/image is mandatory to verify the work.");
+    }
   }
 
   if (rev.revisionNo > 1 && !rev.resubmissionResponse?.trim()) {

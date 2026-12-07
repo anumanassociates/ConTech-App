@@ -1,9 +1,10 @@
 "use client";
 
-import React from "react";
+import React, { useMemo } from "react";
 import Link from "next/link";
 import { WbsNode } from "@/lib/types";
 import {
+  buildWbsIndex,
   formatWbsPath,
   getWbsAncestors,
   getWbsChildren,
@@ -95,7 +96,11 @@ export function WbsCascadingSelector({
   onChange,
   layout = "grid",
 }: WbsCascadingSelectorProps) {
-  const roots = getWbsChildren(wbsNodes, projectId, null);
+  const wbsIndex = useMemo(
+    () => buildWbsIndex(wbsNodes, projectId),
+    [wbsNodes, projectId]
+  );
+  const roots = wbsIndex.childrenByParent.get(null) ?? [];
 
   if (roots.length === 0) {
     return (
@@ -129,7 +134,7 @@ export function WbsCascadingSelector({
   }
 
   const selectedChain = value.wbsNodeId
-    ? getWbsAncestors(wbsNodes, value.wbsNodeId)
+    ? wbsIndex.ancestorsById.get(value.wbsNodeId) ?? []
     : [];
   const activeRoot =
     selectedChain[0] ??
@@ -161,7 +166,7 @@ export function WbsCascadingSelector({
   for (let i = 0; i < displayChain.length; i++) {
     const parent = displayChain[i];
     if (parent.depth >= MAX_WBS_DEPTH) break;
-    const children = getWbsChildren(wbsNodes, projectId, parent.id);
+    const children = wbsIndex.childrenByParent.get(parent.id) ?? [];
     if (children.length === 0) break;
 
     const nextSelected = displayChain[i + 1];

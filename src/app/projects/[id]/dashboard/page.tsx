@@ -8,7 +8,7 @@ import { computeRfiSla } from "@/lib/sla";
 import { canUserSeeModuleRecord, canUserSeeRfi } from "@/lib/workflow";
 import { getProjectWbsStats, getRfiRollupBucket } from "@/lib/wbs";
 import { computeExecutiveDashboardMetrics } from "@/lib/modules/calculations";
-import { getProjectTypeSpecificFields } from "@/lib/modules/fieldCatalog";
+import { useModuleFieldCatalog } from "@/lib/modules/catalogLoader";
 import { PROJECT_TYPE_LABELS, ProjectType } from "@/lib/modules/types";
 
 function formatInrCompact(amount: number): string {
@@ -52,6 +52,10 @@ export default function ProjectDashboardPage({
     defaultRoleView
   );
   const project = projects.find((p) => p.id === id);
+  const { sectorOnly: typeSpecificKpiDefs } = useModuleFieldCatalog(
+    14,
+    project?.projectType ?? "commercial"
+  );
 
   if (!project || !currentUser) {
     return (
@@ -117,8 +121,6 @@ export default function ProjectDashboardPage({
     schedule: projectSchedule,
     moms: projectMoms,
   });
-
-  const typeSpecificKpiDefs = getProjectTypeSpecificFields(14, pt);
   const totalDprQty = projectDprs.reduce((s, d) => s + (d.qtyToday || 0), 0);
   const totalHindranceDays = projectHindrances.reduce(
     (s, h) => s + (h.daysLost || 0),

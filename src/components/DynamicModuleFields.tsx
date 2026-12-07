@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { getProjectTypeSpecificFields } from "@/lib/modules/fieldCatalog";
+import { useModuleFieldCatalog } from "@/lib/modules/catalogLoader";
 import {
   ModuleNo,
   PROJECT_TYPE_LABELS,
@@ -23,7 +23,7 @@ export function DynamicModuleFields({
   onChange,
   columns = 2,
 }: DynamicModuleFieldsProps) {
-  const fields = getProjectTypeSpecificFields(moduleNo, projectType);
+  const { sectorOnly: fields } = useModuleFieldCatalog(moduleNo, projectType);
   if (fields.length === 0) return null;
 
   const updateVal = (key: string, val: string | number | boolean) => {

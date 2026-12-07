@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
 import { PointBadge, SlaBadge, StatusBadge } from "@/components/Badges";
+import { prepareRfiAttachment } from "@/lib/media/uploadMedia";
 import { useApp } from "@/lib/store/AppContext";
 import { computeRfiSla, formatShortDateTime } from "@/lib/sla";
 import { getRfiLocationDisplay } from "@/lib/wbs";
@@ -36,10 +37,12 @@ export default function InspectorReviewPage({
     projects,
     rfis,
     currentUser,
+    isCloudConnected,
     startReview,
     recordDecision,
     withdrawRfi,
     revokeRfi,
+    loadRfiAttachments,
   } = useApp();
 
   const project = projects.find((p) => p.id === id);
@@ -55,6 +58,12 @@ export default function InspectorReviewPage({
   const [withdrawReason, setWithdrawReason] = useState("");
   const [showRevokeModal, setShowRevokeModal] = useState(false);
   const [revokeReason, setRevokeReason] = useState("");
+
+  useEffect(() => {
+    if (rfi?.id) {
+      void loadRfiAttachments(rfi.id);
+    }
+  }, [rfi?.id, loadRfiAttachments]);
 
   useEffect(() => {
     if (
@@ -102,20 +111,18 @@ export default function InspectorReviewPage({
   const handleQcPhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-    Array.from(files).forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const att: RfiAttachment = {
-          id: `qc-att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          name: file.name,
-          type: file.type || "image/jpeg",
-          dataUrl: typeof reader.result === "string" ? reader.result : undefined,
-          uploadedAt: new Date().toISOString(),
-          uploadedBy: `${currentUser.firstName} ${currentUser.lastName}`,
-        };
-        setQcPhotos((prev) => [...prev, att]);
-      };
-      reader.readAsDataURL(file);
+    const uploader = `${currentUser.firstName} ${currentUser.lastName}`;
+    void Promise.all(
+      Array.from(files).map((file) =>
+        prepareRfiAttachment({
+          file,
+          projectId: id,
+          uploadedBy: uploader,
+          isCloudConnected,
+        })
+      )
+    ).then((list) => {
+      setQcPhotos((prev) => [...prev, ...list]);
     });
     e.target.value = "";
   };

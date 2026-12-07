@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -12,7 +12,13 @@ import {
   ShieldCheck,
   UserCheck,
 } from "lucide-react";
-import { useApp } from "@/lib/store/AppContext";
+import {
+  useAuth,
+  useProjectStore,
+  useRfiStore,
+  useSuiteModules,
+} from "@/lib/store/AppContext";
+import { AlertPriority, buildCompositeNotificationsAndTasks } from "@/lib/notifications";
 
 export function MobileShell({
   title,
@@ -33,8 +39,21 @@ export function MobileShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { isCloudConnected, currentUser, people, rfis, signInAsPerson, signOut } = useApp();
+  const { isCloudConnected, currentUser, people, signInAsPerson, signOut } = useAuth();
+  const { projects, projectMembers, ensureProjectLoaded } = useProjectStore();
+  const { rfis } = useRfiStore();
+  const {
+    safetyRecords,
+    hindrances,
+    projectDocuments,
+    ipcBills,
+    dprEntries,
+    scheduleActivities,
+    momMeetings,
+  } = useSuiteModules();
+
   const [showAlerts, setShowAlerts] = useState(false);
+  const [alertFilter, setAlertFilter] = useState<"All" | AlertPriority>("All");
   const [showUsers, setShowUsers] = useState(false);
 
   useEffect(() => {
@@ -43,44 +62,60 @@ export function MobileShell({
     }
   }, [isCloudConnected, currentUser, router]);
 
-  const notifications = rfis
-    .filter((r) => {
-      if (!currentUser) return false;
-      if (projectId && r.projectId !== projectId) return false;
-      if (
-        currentUser.role === "contractor_engineer" ||
-        currentUser.role === "pm_contractor"
-      ) {
-        return r.contractorOrgId === currentUser.orgId;
-      }
-      return true;
-    })
-    .flatMap((r) => {
-      const latest = [...r.auditLog]
-        .reverse()
-        .find(
-          (e) =>
-            e.eventType === "Decision" ||
-            e.eventType === "Assigned" ||
-            e.eventType === "Submitted"
-        );
-      if (!latest) return [];
-      const rev = r.revisions.find((x) => x.revisionNo === latest.revisionNo);
-      const isAlert =
-        latest.reason === "Returned" || latest.reason === "Rejected";
-      return [
-        {
-          id: `${r.id}-${latest.id}`,
-          rfiId: r.id,
-          title: isAlert
-            ? `${r.rfiNumber} · R${latest.revisionNo} ${latest.reason}`
-            : `${r.rfiNumber} · ${latest.eventType}`,
-          body: rev?.officialRemarks || latest.details || `By ${latest.actorName}`,
-          isAlert,
-        },
-      ];
-    })
-    .slice(0, 6);
+  useEffect(() => {
+    if (projectId) {
+      void ensureProjectLoaded(projectId);
+    }
+  }, [projectId, ensureProjectLoaded]);
+
+  const activeProject = useMemo(
+    () => (projectId ? projects.find((p) => p.id === projectId) : undefined),
+    [projectId, projects]
+  );
+  const isSingleModule = Boolean(
+    activeProject && (activeProject.enabledModules ?? ["rfi"]).length === 1
+  );
+
+  const { alerts, countsByPriority } = useMemo(
+    () =>
+      buildCompositeNotificationsAndTasks({
+        currentUser,
+        projects,
+        projectMembers,
+        rfis,
+        safetyRecords,
+        hindrances,
+        projectDocuments,
+        ipcBills,
+        dprEntries,
+        scheduleActivities,
+        momMeetings,
+      }),
+    [
+      currentUser,
+      projects,
+      projectMembers,
+      rfis,
+      safetyRecords,
+      hindrances,
+      projectDocuments,
+      ipcBills,
+      dprEntries,
+      scheduleActivities,
+      momMeetings,
+    ]
+  );
+
+  const notifications = useMemo(
+    () =>
+      (alertFilter === "All"
+        ? alerts
+        : alerts.filter((a) => a.priority === alertFilter)
+      )
+        .filter((a) => !projectId || a.projectId === projectId)
+        .slice(0, 10),
+    [alerts, alertFilter, projectId]
+  );
 
   return (
     <div className="min-h-screen bg-[#ECEEF0] flex justify-center">
@@ -184,7 +219,7 @@ export function MobileShell({
             <div className="w-full max-w-[430px] bg-[#FFFFFF] rounded-t-[12px] border-t border-[#C4C5D7] p-4 max-h-[70vh] overflow-y-auto space-y-3">
               <div className="flex items-center justify-between">
                 <span className="font-headline font-bold text-base text-[#191C1E]">
-                  Site Alerts ({notifications.length})
+                  Priority Alerts ({notifications.length})
                 </span>
                 <button
                   type="button"
@@ -193,6 +228,22 @@ export function MobileShell({
                 >
                   Close
                 </button>
+              </div>
+              <div className="flex items-center gap-1">
+                {(["All", "High", "Medium", "Low"] as const).map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() => setAlertFilter(lvl)}
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                      alertFilter === lvl
+                        ? "bg-[#0037B0] text-white"
+                        : "bg-[#F2F4F6] text-[#434655]"
+                    }`}
+                  >
+                    {lvl} ({lvl === "All" ? alerts.length : countsByPriority[lvl]})
+                  </button>
+                ))}
               </div>
               {notifications.length === 0 ? (
                 <div className="text-xs text-[#747686] py-6 text-center">
@@ -203,17 +254,27 @@ export function MobileShell({
                   {notifications.map((n) => (
                     <Link
                       key={n.id}
-                      href={`/m/rfi/${n.rfiId}`}
+                      href={n.href}
                       onClick={() => setShowAlerts(false)}
                       className="block p-3 rounded-[6px] border border-[#C4C5D7] bg-[#F7F9FB] space-y-0.5"
                     >
-                      <div
-                        className={`text-xs font-bold ${
-                          n.isAlert ? "text-[#BA1A1A]" : "text-[#0037B0]"
-                        }`}
-                      >
-                        {n.title}
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                            n.priority === "High"
+                              ? "bg-[#FFDAD6] text-[#93000A]"
+                              : n.priority === "Medium"
+                              ? "bg-[#FEF3C7] text-[#78350F]"
+                              : "bg-[#E0F2FE] text-[#0369A1]"
+                          }`}
+                        >
+                          {n.priority}
+                        </span>
+                        <span className="text-[10px] font-bold text-[#747686]">
+                          {n.categoryLabel}
+                        </span>
                       </div>
+                      <div className="text-xs font-bold text-[#191C1E]">{n.title}</div>
                       <div className="text-xs text-[#434655]">{n.body}</div>
                     </Link>
                   ))}
@@ -230,7 +291,11 @@ export function MobileShell({
 
         {/* Bottom Tab Bar */}
         {!hideBottomNav && (
-          <nav className="no-print fixed bottom-0 w-full max-w-[430px] bg-[#FFFFFF] border-t border-[#C4C5D7] grid grid-cols-4 h-14 z-30">
+          <nav
+            className={`no-print fixed bottom-0 w-full max-w-[430px] bg-[#FFFFFF] border-t border-[#C4C5D7] ${
+              isSingleModule ? "grid-cols-3" : "grid-cols-4"
+            } grid h-14 z-30`}
+          >
             <Link
               href="/m"
               className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${
@@ -238,7 +303,7 @@ export function MobileShell({
               }`}
             >
               <Home className="w-4 h-4" />
-              Project
+              Home
             </Link>
             <Link
               href={
@@ -260,26 +325,28 @@ export function MobileShell({
               ) : (
                 <ShieldCheck className="w-4 h-4" />
               )}
-              QC
+              IR / RFI
             </Link>
-            <Link
-              href={projectId ? `/m/field?projectId=${projectId}` : "/m/field"}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${
-                pathname.startsWith("/m/field")
-                  ? "text-[#0037B0]"
-                  : "text-[#434655]"
-              }`}
-            >
-              <Camera className="w-4 h-4" />
-              Field
-            </Link>
+            {!isSingleModule && (
+              <Link
+                href={projectId ? `/m/field?projectId=${projectId}` : "/m/field"}
+                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${
+                  pathname.startsWith("/m/field")
+                    ? "text-[#0037B0]"
+                    : "text-[#434655]"
+                }`}
+              >
+                <Camera className="w-4 h-4" />
+                Field
+              </Link>
+            )}
             <button
               type="button"
               onClick={() => setShowAlerts(true)}
               className="flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold text-[#434655] relative"
             >
               <Bell className="w-4 h-4" />
-              Alerts ({notifications.length})
+              Alerts ({alerts.length})
             </button>
           </nav>
         )}

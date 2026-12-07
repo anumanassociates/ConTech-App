@@ -99,6 +99,7 @@ export interface SitePhotoRecord {
   linkedRecordRef?: string;
   isVideo: boolean;
   dataUrl?: string;
+  storagePath?: string;
   extraData: Record<string, string | number | boolean>;
 }
 

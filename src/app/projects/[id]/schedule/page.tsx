@@ -1,12 +1,14 @@
 "use client";
 
 import React, { use, useState } from "react";
-import { X } from "lucide-react";
+import { Download, Upload, X } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { DynamicModuleFields } from "@/components/DynamicModuleFields";
+import { WbsMspP6ImportModal } from "@/components/WbsMspP6ImportModal";
 import { useApp } from "@/lib/store/AppContext";
 import { computeScheduleStats } from "@/lib/modules/calculations";
+import { downloadWbsHierarchyCsv } from "@/lib/wbsExport";
 
 export default function ScheduleOfProjectsPage({
   params,
@@ -16,16 +18,19 @@ export default function ScheduleOfProjectsPage({
   const { id } = use(params);
   const {
     projects,
+    wbsNodes,
     scheduleActivities,
     currentUser,
     currentOrg,
     addScheduleActivity,
     updateScheduleProgress,
+    importScheduleWbsBatch,
   } = useApp();
   const project = projects.find((p) => p.id === id);
 
   const [viewMode, setViewMode] = useState<"all" | "lookahead" | "critical">("all");
   const [showAdd, setShowAdd] = useState(false);
+  const [showImport, setShowImport] = useState(false);
 
   const [wbsCode, setWbsCode] = useState("1.1");
   const [activityId, setActivityId] = useState("");
@@ -95,7 +100,50 @@ export default function ScheduleOfProjectsPage({
           moduleNo={12}
           actionLabel={currentUser.role !== "client" ? "Add Schedule Activity" : undefined}
           onAction={() => setShowAdd(true)}
+          extraActions={
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadWbsHierarchyCsv({
+                    project,
+                    nodes: wbsNodes,
+                    scheduleActivities,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[6px] border border-[#C4C5D7] bg-white hover:bg-[#F2F4F6] text-xs font-bold text-[#191C1E]"
+              >
+                <Download className="w-3.5 h-3.5 text-[#0037B0]" />
+                WBS CSV
+              </button>
+              {currentUser.role !== "client" && (
+                <button
+                  type="button"
+                  onClick={() => setShowImport(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[6px] border border-[#0037B0] bg-[#EEF2FF] hover:bg-[#E0E1F4] text-xs font-bold text-[#0037B0]"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Import MSP / P6
+                </button>
+              )}
+            </>
+          }
         />
+
+        {showImport && (
+          <WbsMspP6ImportModal
+            projectId={id}
+            onClose={() => setShowImport(false)}
+            onImport={({ projectId: pId, nodes, activities, replaceExistingWbs }) =>
+              importScheduleWbsBatch({
+                projectId: pId,
+                nodes,
+                activities,
+                replaceExistingWbs,
+              })
+            }
+          />
+        )}
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white border border-[#C4C5D7] rounded-[8px] p-4">

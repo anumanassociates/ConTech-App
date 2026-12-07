@@ -1,25 +1,22 @@
 "use client";
 
-import React, { Suspense, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Camera, Trash2, WifiOff } from "lucide-react";
 import { MobileShell } from "@/components/MobileShell";
+import { GlossaryTooltip } from "@/components/GlossaryTooltip";
 import {
   resolveInitialWbsSelection,
   WbsCascadingSelector,
   WbsSelectionValue,
 } from "@/components/WbsCascadingSelector";
 import { DynamicModuleFields } from "@/components/DynamicModuleFields";
+import { prepareRfiAttachment } from "@/lib/media/uploadMedia";
 import { useApp } from "@/lib/store/AppContext";
-import { PointType, RfiAttachment, RfiType } from "@/lib/types";
+import { PointType, RfiAttachment, RfiCategory, RfiType } from "@/lib/types";
 
-const RFI_TYPES: RfiType[] = [
-  "Inspection",
-  "Material approval",
-  "Technical query",
-  "Drawing clarification",
-  "Change",
-];
+const IR_TYPES: RfiType[] = ["Inspection", "Material approval"];
+const INFO_TYPES: RfiType[] = ["Technical query", "Drawing clarification", "Change"];
 
 const ACTIVITY_OPTIONS = [
   "Structure",
@@ -37,8 +34,18 @@ function MobileRaiseRfiInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rfiId = searchParams.get("rfiId") ?? undefined;
+  const catParam = searchParams.get("cat");
 
-  const { projects, rfis, wbsNodes, currentUser, createOrUpdateDraftRfi } = useApp();
+  const {
+    projects,
+    rfis,
+    wbsNodes,
+    contractsBoq,
+    currentUser,
+    isCloudConnected,
+    createOrUpdateDraftRfi,
+    loadRfiAttachments,
+  } = useApp();
   const projectId = searchParams.get("projectId") ?? projects[0]?.id ?? "";
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
   const existingRfi = rfiId ? rfis.find((r) => r.id === rfiId) : undefined;
@@ -51,6 +58,12 @@ function MobileRaiseRfiInner() {
           (r) => r.revisionNo === existingRfi.currentRevision - 1
         )
       : undefined;
+
+  useEffect(() => {
+    if (existingRfi?.id) {
+      void loadRfiAttachments(existingRfi.id);
+    }
+  }, [existingRfi?.id, loadRfiAttachments]);
 
   const [wbsSel, setWbsSel] = useState<WbsSelectionValue>(() =>
     resolveInitialWbsSelection(
@@ -78,11 +91,29 @@ function MobileRaiseRfiInner() {
   const [pointType, setPointType] = useState<PointType>(
     existingRev?.pointType ?? "Hold"
   );
+  const initialCat: RfiCategory =
+    existingRev?.rfiCategory ??
+    (catParam === "information"
+      ? "Request for Information"
+      : "Request for Inspection");
+  const [rfiCategory, setRfiCategory] = useState<RfiCategory>(initialCat);
   const [rfiType, setRfiType] = useState<RfiType>(
-    existingRev?.rfiType ?? "Inspection"
+    existingRev?.rfiType ??
+      (initialCat === "Request for Information" ? "Technical query" : "Inspection")
   );
   const [costOrTimeImpact, setCostOrTimeImpact] = useState<boolean>(
     Boolean(existingRev?.costOrTimeImpact)
+  );
+  const [affectsQuantity, setAffectsQuantity] = useState<boolean>(
+    Boolean(existingRev?.affectsQuantity)
+  );
+  const [boqItemId, setBoqItemId] = useState<string>(existingRev?.boqItemId ?? "");
+  const [qtyDelta, setQtyDelta] = useState<string>(
+    existingRev?.qtyDelta != null ? String(existingRev.qtyDelta) : ""
+  );
+  const [qtyUnit, setQtyUnit] = useState<string>(existingRev?.qtyUnit ?? "");
+  const [costImpactEstimate, setCostImpactEstimate] = useState<string>(
+    existingRev?.costImpactEstimate != null ? String(existingRev.costImpactEstimate) : ""
   );
   const [extraData, setExtraData] = useState<Record<string, string | number | boolean>>(
     existingRev?.extraData ?? {}
@@ -118,23 +149,23 @@ function MobileRaiseRfiInner() {
     );
   }
 
+  const projectBoq = contractsBoq.filter((b) => b.projectId === project.id);
+
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-    Array.from(files).forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const att: RfiAttachment = {
-          id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          name: file.name,
-          type: file.type || "image/jpeg",
-          dataUrl: typeof reader.result === "string" ? reader.result : undefined,
-          uploadedAt: new Date().toISOString(),
-          uploadedBy: `${currentUser.firstName} ${currentUser.lastName}`,
-        };
-        setAttachments((prev) => [...prev, att]);
-      };
-      reader.readAsDataURL(file);
+    const uploader = `${currentUser.firstName} ${currentUser.lastName}`;
+    void Promise.all(
+      Array.from(files).map((file) =>
+        prepareRfiAttachment({
+          file,
+          projectId: project.id,
+          uploadedBy: uploader,
+          isCloudConnected,
+        })
+      )
+    ).then((list) => {
+      setAttachments((prev) => [...prev, ...list]);
     });
     e.target.value = "";
   };
@@ -146,22 +177,49 @@ function MobileRaiseRfiInner() {
     }
     const resolvedDiscipline = activity === "Other" ? "Other" : activity;
     const resolvedActivityName =
-      activity === "Other" ? otherActivity.trim() : `${activity} Inspection`;
+      activity === "Other"
+        ? otherActivity.trim()
+        : rfiCategory === "Request for Information"
+        ? `${activity} — ${rfiType}`
+        : `${activity} Inspection`;
 
     const res = createOrUpdateDraftRfi({
       projectId: project.id,
       rfiId: existingRfi?.id,
       submitNow,
       revision: {
+        rfiCategory,
         rfiType,
         costOrTimeImpact,
+        affectsQuantity: rfiCategory === "Request for Information" ? affectsQuantity : false,
+        boqItemId:
+          rfiCategory === "Request for Information" && affectsQuantity
+            ? boqItemId || undefined
+            : undefined,
+        qtyDelta:
+          rfiCategory === "Request for Information" && affectsQuantity && qtyDelta !== ""
+            ? Number(qtyDelta)
+            : undefined,
+        qtyUnit:
+          rfiCategory === "Request for Information" && affectsQuantity
+            ? qtyUnit.trim() || undefined
+            : undefined,
+        costImpactEstimate:
+          rfiCategory === "Request for Information" &&
+          affectsQuantity &&
+          costImpactEstimate !== ""
+            ? Number(costImpactEstimate)
+            : undefined,
         extraData,
         wbsNodeId: wbsSel.wbsNodeId,
         wbsPath: wbsSel.wbsPath,
         tower: wbsSel.tower,
         floor: wbsSel.floor,
-        subLocation,
-        element: element || subLocation || "Element",
+        subLocation:
+          rfiCategory === "Request for Information" && !subLocation.trim()
+            ? "General"
+            : subLocation,
+        element: element || subLocation || "General",
         discipline: resolvedDiscipline,
         templateId: `tpl-${resolvedDiscipline.toLowerCase()}`,
         activityName: resolvedActivityName,
@@ -172,17 +230,22 @@ function MobileRaiseRfiInner() {
         siteContactName: `${currentUser.firstName} ${currentUser.lastName}`,
         siteContactPhone: currentUser.phone,
         selfCheckedBy: `${currentUser.firstName} ${currentUser.lastName}`,
-        declarationAccepted: declaration,
+        declarationAccepted:
+          rfiCategory === "Request for Information" ? true : declaration,
         resubmissionResponse,
         checklistAnswers: [],
         attachments,
       },
     });
     if (!res.ok) {
-      setErrors(res.errors ?? ["Unable to save RFI"]);
+      setErrors(res.errors ?? ["Unable to save request"]);
       return;
     }
-    router.push(`/m/rfis?projectId=${project.id}`);
+    router.push(
+      `/m/rfis?projectId=${project.id}&cat=${
+        rfiCategory === "Request for Information" ? "information" : "inspection"
+      }`
+    );
   };
 
   return (
@@ -243,37 +306,135 @@ function MobileRaiseRfiInner() {
 
         {/* 2. Activity & Timing */}
         <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4 space-y-3">
+          {!existingRfi && (
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-[6px] bg-[#F2F4F6] border border-[#C4C5D7]">
+              <button
+                type="button"
+                onClick={() => {
+                  setRfiCategory("Request for Inspection");
+                  setRfiType("Inspection");
+                  setAffectsQuantity(false);
+                }}
+                className={`py-1.5 rounded text-[11px] font-bold ${
+                  rfiCategory === "Request for Inspection"
+                    ? "bg-[#0037B0] text-white"
+                    : "text-[#434655]"
+                }`}
+              >
+                Inspection (IR)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRfiCategory("Request for Information");
+                  setRfiType("Technical query");
+                }}
+                className={`py-1.5 rounded text-[11px] font-bold ${
+                  rfiCategory === "Request for Information"
+                    ? "bg-[#006A63] text-white"
+                    : "text-[#434655]"
+                }`}
+              >
+                Information (RFI)
+              </button>
+            </div>
+          )}
+
           <div className="text-xs font-bold uppercase tracking-wider text-[#0037B0]">
-            2. Activity &amp; Timing
+            2. {rfiCategory === "Request for Information" ? "Query & Quantity" : "Activity & Timing"}
           </div>
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label className="block text-xs font-bold text-[#434655] mb-1">
-                RFI Type
+                Sub-Type
               </label>
               <select
                 value={rfiType}
                 onChange={(e) => setRfiType(e.target.value as RfiType)}
                 className="w-full px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs bg-white"
               >
-                {RFI_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
+                {(rfiCategory === "Request for Information" ? INFO_TYPES : IR_TYPES).map(
+                  (t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  )
+                )}
               </select>
             </div>
             <div className="flex items-end pb-2">
-              <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#191C1E]">
-                <input
-                  type="checkbox"
-                  checked={costOrTimeImpact}
-                  onChange={(e) => setCostOrTimeImpact(e.target.checked)}
-                />
-                Cost/Time Impact
-              </label>
+              {rfiCategory === "Request for Information" ? (
+                <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#006A63]">
+                  <input
+                    type="checkbox"
+                    checked={affectsQuantity}
+                    onChange={(e) => setAffectsQuantity(e.target.checked)}
+                  />
+                  <GlossaryTooltip term="BOQ" label="BOQ Qty Impact" />
+                </label>
+              ) : (
+                <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#191C1E]">
+                  <input
+                    type="checkbox"
+                    checked={costOrTimeImpact}
+                    onChange={(e) => setCostOrTimeImpact(e.target.checked)}
+                  />
+                  Cost/Time Impact
+                </label>
+              )}
             </div>
           </div>
+
+          {rfiCategory === "Request for Information" && affectsQuantity && (
+            <div className="p-3 rounded-[6px] bg-[#99EFE5]/25 border border-[#006A63] space-y-2">
+              <div>
+                <label className="block text-[11px] font-bold text-[#006A63] mb-1">
+                  BOQ Line Item *
+                </label>
+                <select
+                  value={boqItemId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setBoqItemId(nextId);
+                    const found = projectBoq.find((b) => b.id === nextId);
+                    if (found && !qtyUnit) setQtyUnit(found.unit);
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-[6px] border border-[#C4C5D7] bg-white text-xs"
+                >
+                  <option value="">Select BOQ Item...</option>
+                  {projectBoq.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.boqItemNo} · {b.description} ({b.unit})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <input
+                  type="number"
+                  step="any"
+                  value={qtyDelta}
+                  onChange={(e) => setQtyDelta(e.target.value)}
+                  placeholder="Qty (+/-) *"
+                  className="px-2 py-1.5 rounded-[6px] border border-[#C4C5D7] bg-white text-xs"
+                />
+                <input
+                  value={qtyUnit}
+                  onChange={(e) => setQtyUnit(e.target.value)}
+                  placeholder="Unit *"
+                  className="px-2 py-1.5 rounded-[6px] border border-[#C4C5D7] bg-white text-xs"
+                />
+                <input
+                  type="number"
+                  step="any"
+                  value={costImpactEstimate}
+                  onChange={(e) => setCostImpactEstimate(e.target.value)}
+                  placeholder="Cost Rs."
+                  className="px-2 py-1.5 rounded-[6px] border border-[#C4C5D7] bg-white text-xs"
+                />
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-2.5">
             <div>
@@ -373,15 +534,17 @@ function MobileRaiseRfiInner() {
           </div>
         </div>
 
-        {/* 3. Mandatory Verification Photo */}
+        {/* 3. Verification Photo */}
         <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4 space-y-2.5">
           <div className="flex items-center justify-between">
             <div>
               <div className="text-xs font-bold text-[#191C1E]">
-                Site Verification Photo(s) *
+                {rfiCategory === "Request for Information"
+                  ? "Supporting Sketch / Photo (Optional)"
+                  : "Site Verification Photo(s) *"}
               </div>
               <div className="text-[11px] text-[#434655]">
-                Mandatory image to verify completed work
+                Auto-compressed for fast site upload
               </div>
             </div>
             <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#006A63] text-white text-xs font-bold cursor-pointer">
@@ -470,7 +633,7 @@ function MobileRaiseRfiInner() {
           onClick={() => handleSave(true)}
           className="py-2.5 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
         >
-          Submit RFI
+          {rfiCategory === "Request for Information" ? "Submit RFI" : "Submit IR"}
         </button>
       </div>
     </MobileShell>

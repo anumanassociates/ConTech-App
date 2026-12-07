@@ -1,30 +1,193 @@
 "use client";
 
-import React, { use, useState } from "react";
+import React, { use, useMemo, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
   Columns,
   Copy,
+  Download,
   FolderTree,
   GitBranch,
+  Layers,
   Plus,
   Search,
   Trash2,
+  Upload,
 } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
+import { WbsMspP6ImportModal } from "@/components/WbsMspP6ImportModal";
 import { useApp } from "@/lib/store/AppContext";
-import { PROJECT_TYPE_LABELS } from "@/lib/modules/types";
+import {
+  MODULE_DEFINITIONS,
+  ModuleKey,
+  PROJECT_TYPE_LABELS,
+} from "@/lib/modules/types";
 import { WbsExecutionMode, WbsMode, WbsNode } from "@/lib/types";
 import {
   buildParallelLevelMatrix,
+  buildWbsIndex,
+  filterWbsMatchingIds,
   getProjectWbsStats,
   getSuggestedLevelType,
-  getWbsChildren,
-  isWbsLeaf,
   MAX_WBS_DEPTH,
   WBS_LEVEL_PRESETS,
 } from "@/lib/wbs";
+import { downloadWbsHierarchyCsv } from "@/lib/wbsExport";
+
+function AddRootWbsForm({
+  onAdd,
+}: {
+  onAdd: (node: {
+    levelType: string;
+    name: string;
+    executionMode: WbsExecutionMode;
+    streamGroup?: string;
+  }) => void;
+}) {
+  const [name, setName] = useState("");
+  const [levelType, setLevelType] = useState("Workstream");
+  const [execMode, setExecMode] = useState<WbsExecutionMode>("parallel");
+  const [streamGroup, setStreamGroup] = useState("");
+
+  return (
+    <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-3.5 flex flex-wrap items-center gap-2">
+      <input
+        placeholder="Add root workstream / deliverable (e.g. Tower D, Site Utilities)..."
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        className="flex-1 min-w-[220px] px-3 py-1.5 rounded-[6px] border border-[#C4C5D7] text-xs"
+      />
+      <input
+        list="presets-l1"
+        value={levelType}
+        onChange={(e) => setLevelType(e.target.value)}
+        placeholder="Level 1 type"
+        className="w-32 px-2.5 py-1.5 rounded-[6px] border border-[#C4C5D7] text-xs"
+      />
+      <datalist id="presets-l1">
+        {WBS_LEVEL_PRESETS[1].map((p) => (
+          <option key={p} value={p} />
+        ))}
+      </datalist>
+      <input
+        value={streamGroup}
+        onChange={(e) => setStreamGroup(e.target.value)}
+        placeholder="Stream group (optional)"
+        className="w-36 px-2.5 py-1.5 rounded-[6px] border border-[#C4C5D7] text-xs"
+      />
+      <select
+        value={execMode}
+        onChange={(e) => setExecMode(e.target.value as WbsExecutionMode)}
+        className="px-2.5 py-1.5 rounded-[6px] border border-[#C4C5D7] text-xs bg-white"
+      >
+        <option value="parallel">⇄ Parallel (Sync)</option>
+        <option value="sequential">→ Sequential</option>
+      </select>
+      <button
+        type="button"
+        onClick={() => {
+          if (!name.trim()) return;
+          onAdd({
+            levelType: levelType.trim() || "Workstream",
+            name: name.trim(),
+            executionMode: execMode,
+            streamGroup: streamGroup.trim() || undefined,
+          });
+          setName("");
+          setStreamGroup("");
+        }}
+        className="px-3.5 py-1.5 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold inline-flex items-center gap-1"
+      >
+        <Plus className="w-3.5 h-3.5" />
+        Add Root
+      </button>
+    </div>
+  );
+}
+
+function AddChildWbsInlineForm({
+  parent,
+  presets,
+  onSave,
+  onCancel,
+}: {
+  parent: WbsNode;
+  presets: string[];
+  onSave: (payload: { name: string; levelType: string; executionMode: WbsExecutionMode; allowRfi: boolean }) => void;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [levelType, setLevelType] = useState(getSuggestedLevelType(parent.depth + 1));
+  const [execMode, setExecMode] = useState<WbsExecutionMode>(
+    parent.depth === 1 ? "sequential" : "parallel"
+  );
+  const [allowRfi, setAllowRfi] = useState(false);
+
+  return (
+    <div
+      className="p-3 rounded-[6px] bg-[#F7F9FB] border border-[#0037B0] flex flex-wrap items-center gap-2"
+      style={{ marginLeft: `${parent.depth * 20}px` }}
+    >
+      <input
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        placeholder={`Add Level ${parent.depth + 1} child under ${parent.name}...`}
+        className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-[6px] border border-[#C4C5D7] bg-white text-xs"
+      />
+      <input
+        list={`presets-l${parent.depth + 1}`}
+        value={levelType}
+        onChange={(e) => setLevelType(e.target.value)}
+        placeholder="Level label"
+        className="w-32 px-2.5 py-1.5 rounded-[6px] border border-[#C4C5D7] bg-white text-xs"
+      />
+      <datalist id={`presets-l${parent.depth + 1}`}>
+        {presets.map((p) => (
+          <option key={p} value={p} />
+        ))}
+      </datalist>
+      <select
+        value={execMode}
+        onChange={(e) => setExecMode(e.target.value as WbsExecutionMode)}
+        className="px-2 py-1.5 rounded-[6px] border border-[#C4C5D7] bg-white text-xs"
+      >
+        <option value="parallel">Parallel</option>
+        <option value="sequential">Sequential</option>
+      </select>
+      <label className="inline-flex items-center gap-1 text-[11px] text-[#434655]">
+        <input
+          type="checkbox"
+          checked={allowRfi}
+          onChange={(e) => setAllowRfi(e.target.checked)}
+        />
+        Allow RFI
+      </label>
+      <button
+        type="button"
+        onClick={() => {
+          if (!name.trim()) return;
+          onSave({
+            name: name.trim(),
+            levelType: levelType.trim() || getSuggestedLevelType(parent.depth + 1),
+            executionMode: execMode,
+            allowRfi,
+          });
+        }}
+        className="px-3 py-1.5 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
+      >
+        Save
+      </button>
+      <button
+        type="button"
+        onClick={onCancel}
+        className="px-2.5 py-1.5 rounded-[6px] border border-[#C4C5D7] text-xs font-bold text-[#434655]"
+      >
+        Cancel
+      </button>
+    </div>
+  );
+}
 
 export default function ProjectSetupPage({
   params,
@@ -41,29 +204,24 @@ export default function ProjectSetupPage({
     updateWbsNode,
     deleteWbsNode,
     cloneWbsSubtreeToSiblings,
+    importScheduleWbsBatch,
+    scheduleActivities,
     updateProjectWbsMode,
+    updateProjectEnabledModules,
     seedProjectWbsFromCatalog,
     toggleProjectMember,
     updateProjectSla,
   } = useApp();
 
   const project = projects.find((p) => p.id === id);
-  const [tab, setTab] = useState<"wbs" | "people" | "quality" | "safety">("wbs");
+  const [tab, setTab] = useState<"wbs" | "subscription" | "people" | "quality" | "safety">("wbs");
   const [wbsSearch, setWbsSearch] = useState("");
   const [wbsView, setWbsView] = useState<"tree" | "matrix">("tree");
+  const [showImportModal, setShowImportModal] = useState(false);
   const [peopleSearch, setPeopleSearch] = useState("");
 
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
-  const [newRootName, setNewRootName] = useState("");
-  const [newRootLevelType, setNewRootLevelType] = useState("Workstream");
-  const [newRootExecMode, setNewRootExecMode] = useState<WbsExecutionMode>("parallel");
-  const [newRootStreamGroup, setNewRootStreamGroup] = useState("");
-
   const [addingChildOfId, setAddingChildOfId] = useState<string | null>(null);
-  const [childName, setChildName] = useState("");
-  const [childLevelType, setChildLevelType] = useState("");
-  const [childExecMode, setChildExecMode] = useState<WbsExecutionMode>("sequential");
-  const [childAllowRfi, setChildAllowRfi] = useState(false);
 
   const [syncSourceId, setSyncSourceId] = useState<string>("");
   const [syncNotice, setSyncNotice] = useState<string>("");
@@ -82,25 +240,22 @@ export default function ProjectSetupPage({
     );
   }
 
-  const projectNodes = wbsNodes.filter((n) => n.projectId === id);
-  const rootNodes = getWbsChildren(wbsNodes, id, null);
-  const wbsStats = getProjectWbsStats(wbsNodes, id);
-  const parallelMatrix = buildParallelLevelMatrix(wbsNodes, id);
+  // Pre-indexed O(N) WBS maps so search & expand/collapse never re-scan quadratically
+  const wbsIndex = useMemo(() => buildWbsIndex(wbsNodes, id), [wbsNodes, id]);
+  const rootNodes = wbsIndex.childrenByParent.get(null) ?? [];
+  const wbsStats = useMemo(() => getProjectWbsStats(wbsNodes, id), [wbsNodes, id]);
+  const parallelMatrix = useMemo(
+    () => buildParallelLevelMatrix(wbsNodes, id),
+    [wbsNodes, id]
+  );
   const activeSyncSourceId =
     rootNodes.find((r) => r.id === syncSourceId)?.id ?? rootNodes[0]?.id ?? "";
 
   const searchLower = wbsSearch.trim().toLowerCase();
-  const nodeMatchesSearch = (node: WbsNode): boolean => {
-    if (!searchLower) return true;
-    if (
-      node.name.toLowerCase().includes(searchLower) ||
-      node.code.toLowerCase().includes(searchLower) ||
-      node.levelType.toLowerCase().includes(searchLower)
-    ) {
-      return true;
-    }
-    return getWbsChildren(wbsNodes, id, node.id).some(nodeMatchesSearch);
-  };
+  const matchingIds = useMemo(
+    () => filterWbsMatchingIds(wbsIndex, wbsSearch),
+    [wbsIndex, wbsSearch]
+  );
 
   const toggleCollapse = (nodeId: string) => {
     setCollapsedIds((prev) => {
@@ -113,10 +268,6 @@ export default function ProjectSetupPage({
 
   const openAddChild = (parent: WbsNode) => {
     setAddingChildOfId(parent.id);
-    setChildName("");
-    setChildLevelType(getSuggestedLevelType(parent.depth + 1));
-    setChildExecMode(parent.depth === 1 ? "sequential" : "parallel");
-    setChildAllowRfi(false);
     setCollapsedIds((prev) => {
       const next = new Set(prev);
       next.delete(parent.id);
@@ -125,9 +276,9 @@ export default function ProjectSetupPage({
   };
 
   const renderTreeNode = (node: WbsNode): React.ReactNode => {
-    if (!nodeMatchesSearch(node)) return null;
-    const children = getWbsChildren(wbsNodes, id, node.id);
-    const leaf = isWbsLeaf(projectNodes, node.id);
+    if (searchLower && !matchingIds.has(node.id)) return null;
+    const children = wbsIndex.childrenByParent.get(node.id) ?? [];
+    const leaf = wbsIndex.leafSet.has(node.id);
     const isCollapsed = collapsedIds.has(node.id) && !searchLower;
     const canAddChild = node.depth < MAX_WBS_DEPTH;
     const presets = WBS_LEVEL_PRESETS[node.depth + 1] ?? ["Sub-Level"];
@@ -167,6 +318,12 @@ export default function ProjectSetupPage({
                 {node.streamGroup}
               </span>
             )}
+            {node.plannedQty ? (
+              <span className="text-[10px] font-mono-tabular font-bold px-1.5 py-0.5 rounded bg-[#99EFE5]/40 text-[#006A63]">
+                {node.plannedQty} {node.qtyUnit ?? ""}
+                {node.rolledUpActivityCount ? ` · +${node.rolledUpActivityCount} steps` : ""}
+              </span>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -198,7 +355,7 @@ export default function ProjectSetupPage({
                 onClick={() =>
                   updateWbsNode(node.id, { allowRfi: !Boolean(node.allowRfi) })
                 }
-                title="Optional: allow raising RFIs directly on this parent node"
+                title="Optional: allow raising IR/RFIs directly on this parent node"
                 className={`text-[10px] font-bold px-2 py-0.5 rounded-[4px] border ${
                   node.allowRfi
                     ? "bg-[#FEF3C7] text-[#78350F] border-[#FDE68A]"
@@ -231,71 +388,19 @@ export default function ProjectSetupPage({
         </div>
 
         {addingChildOfId === node.id && (
-          <div
-            className="p-3 rounded-[6px] bg-[#F7F9FB] border border-[#0037B0] flex flex-wrap items-center gap-2"
-            style={{ marginLeft: `${node.depth * 20}px` }}
-          >
-            <input
-              value={childName}
-              onChange={(e) => setChildName(e.target.value)}
-              placeholder={`Add Level ${node.depth + 1} child under ${node.name}...`}
-              className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-[6px] border border-[#C4C5D7] bg-white text-xs"
-            />
-            <input
-              list={`presets-l${node.depth + 1}`}
-              value={childLevelType}
-              onChange={(e) => setChildLevelType(e.target.value)}
-              placeholder="Level label"
-              className="w-32 px-2.5 py-1.5 rounded-[6px] border border-[#C4C5D7] bg-white text-xs"
-            />
-            <datalist id={`presets-l${node.depth + 1}`}>
-              {presets.map((p) => (
-                <option key={p} value={p} />
-              ))}
-            </datalist>
-            <select
-              value={childExecMode}
-              onChange={(e) => setChildExecMode(e.target.value as WbsExecutionMode)}
-              className="px-2 py-1.5 rounded-[6px] border border-[#C4C5D7] bg-white text-xs"
-            >
-              <option value="parallel">Parallel</option>
-              <option value="sequential">Sequential</option>
-            </select>
-            <label className="inline-flex items-center gap-1 text-[11px] text-[#434655]">
-              <input
-                type="checkbox"
-                checked={childAllowRfi}
-                onChange={(e) => setChildAllowRfi(e.target.checked)}
-              />
-              Allow RFI
-            </label>
-            <button
-              type="button"
-              onClick={() => {
-                if (!childName.trim()) return;
-                addWbsNode({
-                  projectId: id,
-                  parentId: node.id,
-                  levelType: childLevelType.trim() || getSuggestedLevelType(node.depth + 1),
-                  name: childName.trim(),
-                  executionMode: childExecMode,
-                  allowRfi: childAllowRfi,
-                });
-                setAddingChildOfId(null);
-                setChildName("");
-              }}
-              className="px-3 py-1.5 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
-            >
-              Save
-            </button>
-            <button
-              type="button"
-              onClick={() => setAddingChildOfId(null)}
-              className="px-2.5 py-1.5 rounded-[6px] border border-[#C4C5D7] text-xs font-bold text-[#434655]"
-            >
-              Cancel
-            </button>
-          </div>
+          <AddChildWbsInlineForm
+            parent={node}
+            presets={presets}
+            onCancel={() => setAddingChildOfId(null)}
+            onSave={(payload) => {
+              addWbsNode({
+                projectId: id,
+                parentId: node.id,
+                ...payload,
+              });
+              setAddingChildOfId(null);
+            }}
+          />
         )}
 
         {!isCollapsed && children.map((child) => renderTreeNode(child))}
@@ -322,8 +427,8 @@ export default function ProjectSetupPage({
         </div>
 
         {/* Sub-tabs */}
-        <div className="flex border-b border-[#C4C5D7] gap-6">
-          {(["wbs", "people", "quality", "safety"] as const).map((t) => (
+        <div className="flex flex-wrap border-b border-[#C4C5D7] gap-6">
+          {(["wbs", "subscription", "people", "quality", "safety"] as const).map((t) => (
             <button
               key={t}
               type="button"
@@ -334,10 +439,104 @@ export default function ProjectSetupPage({
                   : "border-transparent text-[#434655] hover:text-[#191C1E]"
               }`}
             >
-              {t === "wbs" ? "WBS" : t}
+              {t === "wbs"
+                ? "WBS"
+                : t === "subscription"
+                ? "Modules & Subscription"
+                : t}
             </button>
           ))}
         </div>
+
+        {tab === "subscription" && (
+          <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-headline font-bold text-base text-[#191C1E] flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-[#0037B0]" />
+                  Active Project Subscription &amp; Enabled Modules
+                </h2>
+                <p className="text-xs text-[#434655]">
+                  When only <strong>1 module</strong> is enabled (e.g. RFI / QC-Only client), Anuman hides nested wrappers and presents direct flat navigation.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => updateProjectEnabledModules(id, ["rfi"])}
+                  className="px-3 py-1.5 rounded-[6px] border border-[#0037B0] text-[#0037B0] text-xs font-bold hover:bg-[#E0E1F4]/40"
+                >
+                  Preset: Single Module (IR / RFI Only)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateProjectEnabledModules(id, [
+                      "rfi",
+                      "photos",
+                      "safety",
+                      "dpr",
+                      "manpower",
+                      "dashboards",
+                    ])
+                  }
+                  className="px-3 py-1.5 rounded-[6px] border border-[#C4C5D7] text-[#434655] text-xs font-bold hover:bg-[#F2F4F6]"
+                >
+                  Preset: Field Starter (6)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateProjectEnabledModules(
+                      id,
+                      MODULE_DEFINITIONS.map((m) => m.key)
+                    )
+                  }
+                  className="px-3 py-1.5 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
+                >
+                  Enable All 14 Modules
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {MODULE_DEFINITIONS.map((mod) => {
+                const isEnabled = (project.enabledModules ?? []).includes(mod.key);
+                const toggleModule = () => {
+                  const cur = new Set<ModuleKey>(project.enabledModules ?? []);
+                  if (isEnabled && cur.size > 1) cur.delete(mod.key);
+                  else cur.add(mod.key);
+                  updateProjectEnabledModules(id, Array.from(cur));
+                };
+                return (
+                  <label
+                    key={mod.key}
+                    className={`p-3 rounded-[6px] border cursor-pointer flex items-start gap-2.5 transition-colors ${
+                      isEnabled
+                        ? "bg-[#EEF2FF]/60 border-[#0037B0]"
+                        : "bg-[#F7F9FB] border-[#ECEEF0] opacity-75"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isEnabled}
+                      onChange={toggleModule}
+                      className="mt-0.5"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#191C1E]">
+                        {mod.moduleNo}. {mod.name}
+                      </div>
+                      <div className="text-[11px] text-[#434655] mt-0.5 line-clamp-2">
+                        {mod.description}
+                      </div>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {tab === "wbs" && (
           <div className="space-y-4">
@@ -397,11 +596,33 @@ export default function ProjectSetupPage({
                     className="pl-8 pr-3 py-1.5 rounded-[6px] border border-[#C4C5D7] bg-[#FFFFFF] text-xs w-48"
                   />
                 </div>
-                <div className="inline-flex rounded-[6px] border border-[#C4C5D7] overflow-hidden">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      const added = seedProjectWbsFromCatalog(id);
+                    onClick={() =>
+                      downloadWbsHierarchyCsv({
+                        project,
+                        nodes: wbsNodes,
+                        scheduleActivities,
+                      })
+                    }
+                    className="px-3 py-1.5 rounded-[6px] border border-[#C4C5D7] bg-white hover:bg-[#F2F4F6] text-xs font-bold text-[#191C1E] inline-flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[#0037B0]" />
+                    Export Hierarchy CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowImportModal(true)}
+                    className="px-3 py-1.5 rounded-[6px] border border-[#0037B0] bg-[#EEF2FF] hover:bg-[#E0E1F4] text-xs font-bold text-[#0037B0] inline-flex items-center gap-1.5"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    Import MSP / P6
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const added = await seedProjectWbsFromCatalog(id);
                       setSyncNotice(
                         added > 0
                           ? `Added ${added} WBS nodes from ${PROJECT_TYPE_LABELS[project.projectType ?? "commercial"]} Master Catalog.`
@@ -413,93 +634,67 @@ export default function ProjectSetupPage({
                   >
                     + Seed {PROJECT_TYPE_LABELS[project.projectType ?? "commercial"]} Catalog
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setWbsView("tree")}
-                    className={`px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 ${
-                      wbsView === "tree"
-                        ? "bg-[#0037B0] text-white"
-                        : "bg-[#FFFFFF] text-[#434655]"
-                    }`}
-                  >
-                    <GitBranch className="w-3.5 h-3.5" />
-                    Asymmetric Tree (L1–L6)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setWbsView("matrix")}
-                    className={`px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 ${
-                      wbsView === "matrix"
-                        ? "bg-[#0037B0] text-white"
-                        : "bg-[#FFFFFF] text-[#434655]"
-                    }`}
-                  >
-                    <Columns className="w-3.5 h-3.5" />
-                    Synchronous Matrix
-                  </button>
+                  <div className="inline-flex rounded-[6px] border border-[#C4C5D7] overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setWbsView("tree")}
+                      className={`px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 ${
+                        wbsView === "tree"
+                          ? "bg-[#0037B0] text-white"
+                          : "bg-[#FFFFFF] text-[#434655]"
+                      }`}
+                    >
+                      <GitBranch className="w-3.5 h-3.5" />
+                      Asymmetric Tree (L1–L6)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWbsView("matrix")}
+                      className={`px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 ${
+                        wbsView === "matrix"
+                          ? "bg-[#0037B0] text-white"
+                          : "bg-[#FFFFFF] text-[#434655]"
+                      }`}
+                    >
+                      <Columns className="w-3.5 h-3.5" />
+                      Synchronous Matrix
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
 
+            {showImportModal && (
+              <WbsMspP6ImportModal
+                projectId={id}
+                onClose={() => setShowImportModal(false)}
+                onImport={({ projectId: pId, nodes, activities, replaceExistingWbs }) => {
+                  const res = importScheduleWbsBatch({
+                    projectId: pId,
+                    nodes,
+                    activities,
+                    replaceExistingWbs,
+                  });
+                  setSyncNotice(
+                    `Imported ${res.addedNodes} WBS nodes and ${res.addedActivities} schedule tasks.`
+                  );
+                  setTimeout(() => setSyncNotice(""), 4500);
+                  return res;
+                }}
+              />
+            )}
+
             {wbsView === "tree" ? (
               <div className="space-y-3">
-                {/* Add Root Workstream */}
-                <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-3.5 flex flex-wrap items-center gap-2">
-                  <input
-                    placeholder="Add root workstream / deliverable (e.g. Tower D, Site Utilities)..."
-                    value={newRootName}
-                    onChange={(e) => setNewRootName(e.target.value)}
-                    className="flex-1 min-w-[220px] px-3 py-1.5 rounded-[6px] border border-[#C4C5D7] text-xs"
-                  />
-                  <input
-                    list="presets-l1"
-                    value={newRootLevelType}
-                    onChange={(e) => setNewRootLevelType(e.target.value)}
-                    placeholder="Level 1 type"
-                    className="w-32 px-2.5 py-1.5 rounded-[6px] border border-[#C4C5D7] text-xs"
-                  />
-                  <datalist id="presets-l1">
-                    {WBS_LEVEL_PRESETS[1].map((p) => (
-                      <option key={p} value={p} />
-                    ))}
-                  </datalist>
-                  <input
-                    value={newRootStreamGroup}
-                    onChange={(e) => setNewRootStreamGroup(e.target.value)}
-                    placeholder="Stream group (optional)"
-                    className="w-36 px-2.5 py-1.5 rounded-[6px] border border-[#C4C5D7] text-xs"
-                  />
-                  <select
-                    value={newRootExecMode}
-                    onChange={(e) =>
-                      setNewRootExecMode(e.target.value as WbsExecutionMode)
-                    }
-                    className="px-2.5 py-1.5 rounded-[6px] border border-[#C4C5D7] text-xs bg-white"
-                  >
-                    <option value="parallel">⇄ Parallel (Sync)</option>
-                    <option value="sequential">→ Sequential</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!newRootName.trim()) return;
-                      addWbsNode({
-                        projectId: id,
-                        parentId: null,
-                        levelType: newRootLevelType.trim() || "Workstream",
-                        name: newRootName.trim(),
-                        executionMode: newRootExecMode,
-                        streamGroup: newRootStreamGroup.trim() || undefined,
-                      });
-                      setNewRootName("");
-                      setNewRootStreamGroup("");
-                    }}
-                    className="px-3.5 py-1.5 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold inline-flex items-center gap-1"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Add Root
-                  </button>
-                </div>
+                <AddRootWbsForm
+                  onAdd={(payload) =>
+                    addWbsNode({
+                      projectId: id,
+                      parentId: null,
+                      ...payload,
+                    })
+                  }
+                />
 
                 {/* Multi-depth Tree */}
                 <div className="space-y-2">

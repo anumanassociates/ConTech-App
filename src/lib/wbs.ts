@@ -15,6 +15,78 @@ export function getSuggestedLevelType(depth: number): string {
   return WBS_LEVEL_PRESETS[depth]?.[0] ?? `Level ${depth}`;
 }
 
+export interface WbsIndex {
+  projectNodes: WbsNode[];
+  byId: Map<string, WbsNode>;
+  childrenByParent: Map<string | null, WbsNode[]>;
+  leafSet: Set<string>;
+  ancestorsById: Map<string, WbsNode[]>;
+}
+
+/**
+ * Single-pass O(N) WBS tree index so UI trees, search filtering, and cascading
+ * pickers never repeat O(N^2) recursive scans per keystroke.
+ */
+export function buildWbsIndex(nodes: WbsNode[], projectId: string): WbsIndex {
+  const projectNodes = sortWbsNodes(nodes.filter((n) => n.projectId === projectId));
+  const byId = new Map<string, WbsNode>();
+  const childrenByParent = new Map<string | null, WbsNode[]>();
+
+  projectNodes.forEach((n) => {
+    byId.set(n.id, n);
+    const parentKey = n.parentId ?? null;
+    const list = childrenByParent.get(parentKey);
+    if (list) list.push(n);
+    else childrenByParent.set(parentKey, [n]);
+  });
+
+  const leafSet = new Set<string>();
+  const ancestorsById = new Map<string, WbsNode[]>();
+
+  const walk = (parentId: string | null, prefix: WbsNode[]) => {
+    const kids = childrenByParent.get(parentId) ?? [];
+    kids.forEach((child) => {
+      const chain = [...prefix, child];
+      ancestorsById.set(child.id, chain);
+      const childKids = childrenByParent.get(child.id);
+      if (!childKids || childKids.length === 0) {
+        leafSet.add(child.id);
+      } else {
+        walk(child.id, chain);
+      }
+    });
+  };
+  walk(null, []);
+
+  // Safeguard for disconnected orphans
+  projectNodes.forEach((n) => {
+    if (!ancestorsById.has(n.id)) {
+      ancestorsById.set(n.id, getWbsAncestors(projectNodes, n.id));
+      if (!childrenByParent.has(n.id)) leafSet.add(n.id);
+    }
+  });
+
+  return { projectNodes, byId, childrenByParent, leafSet, ancestorsById };
+}
+
+export function filterWbsMatchingIds(index: WbsIndex, searchQuery: string): Set<string> {
+  const q = searchQuery.trim().toLowerCase();
+  if (!q) return new Set(index.projectNodes.map((n) => n.id));
+
+  const matched = new Set<string>();
+  index.projectNodes.forEach((n) => {
+    const selfHit =
+      n.name.toLowerCase().includes(q) ||
+      n.code.toLowerCase().includes(q) ||
+      n.levelType.toLowerCase().includes(q);
+    if (selfHit) {
+      const chain = index.ancestorsById.get(n.id) ?? [n];
+      chain.forEach((anc) => matched.add(anc.id));
+    }
+  });
+  return matched;
+}
+
 export function sortWbsNodes(nodes: WbsNode[]): WbsNode[] {
   return [...nodes].sort((a, b) => {
     if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;

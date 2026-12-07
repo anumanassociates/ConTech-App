@@ -3,13 +3,14 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { ChevronRight, Info, Plus } from "lucide-react";
-import { getModuleFields } from "@/lib/modules/fieldCatalog";
+import { useModuleFieldCatalog } from "@/lib/modules/catalogLoader";
 import {
   MODULE_DEFINITIONS,
   ModuleNo,
   PROJECT_TYPE_LABELS,
   ProjectType,
 } from "@/lib/modules/types";
+import { GlossaryTooltip } from "./GlossaryTooltip";
 
 interface ModuleHeaderProps {
   projectId: string;
@@ -32,7 +33,22 @@ export function ModuleHeader({
 }: ModuleHeaderProps) {
   const [showSchema, setShowSchema] = useState(false);
   const mod = MODULE_DEFINITIONS.find((m) => m.moduleNo === moduleNo);
-  const fields = getModuleFields(moduleNo, projectType);
+  const { all: fields } = useModuleFieldCatalog(moduleNo, projectType);
+  const glossaryMap: Partial<Record<ModuleNo, string>> = {
+    1: "IR",
+    3: "ITP",
+    4: "PTW",
+    5: "BOQ",
+    6: "NCR",
+    7: "IPC",
+    8: "DPR",
+    9: "MPR",
+    10: "ROW",
+    12: "SPI",
+    13: "MOM",
+    14: "CPI",
+  };
+  const glossaryKey = glossaryMap[moduleNo];
 
   return (
     <div className="space-y-3">
@@ -50,7 +66,11 @@ export function ModuleHeader({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="font-headline font-bold text-[26px] text-[#191C1E]">
-              {mod?.name}
+              {glossaryKey ? (
+                <GlossaryTooltip term={glossaryKey} label={mod?.name} />
+              ) : (
+                mod?.name
+              )}
             </h1>
             <span className="px-2 py-0.5 rounded-[4px] text-[11px] font-bold bg-[#99EFE5]/40 text-[#006A63]">
               {PROJECT_TYPE_LABELS[projectType]}

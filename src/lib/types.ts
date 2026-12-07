@@ -11,6 +11,8 @@ export type UserRole =
   | "client"
   | "admin";
 
+export type RfiCategory = "Request for Inspection" | "Request for Information";
+
 export type RfiType =
   | "Inspection"
   | "Material approval"
@@ -71,6 +73,7 @@ export interface CompanyPerson {
   role: UserRole;
   discipline?: string;
   status: "Active" | "In-Active";
+  dismissedAlertIds?: string[];
 }
 
 export interface InviteCode {
@@ -140,6 +143,10 @@ export interface WbsNode {
   streamGroup?: string;
   allowRfi?: boolean; // Optional: allow RFIs even when node has child branches
   sortOrder: number;
+  sourceExternalId?: string;
+  rolledUpActivityCount?: number;
+  plannedQty?: number;
+  qtyUnit?: string;
 }
 
 export interface ChecklistTemplateItem {
@@ -171,6 +178,8 @@ export interface RfiAttachment {
   name: string;
   type: string;
   dataUrl?: string;
+  storagePath?: string;
+  sizeBytes?: number;
   uploadedAt: string;
   uploadedBy: string;
 }
@@ -202,8 +211,14 @@ export interface RfiAuditEvent {
 export interface RfiRevision {
   revisionNo: number;
   status: RfiStatus;
+  rfiCategory?: RfiCategory;
   rfiType?: RfiType;
   costOrTimeImpact?: boolean;
+  affectsQuantity?: boolean;
+  boqItemId?: string;
+  qtyDelta?: number;
+  qtyUnit?: string;
+  costImpactEstimate?: number;
   linkedHindranceId?: string;
   linkedItemId?: string;
   extraData?: Record<string, string | number | boolean>;

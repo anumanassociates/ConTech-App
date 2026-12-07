@@ -10,7 +10,7 @@ export default function HomePage() {
 
   useEffect(() => {
     if (currentUser) {
-      router.replace("/projects");
+      router.replace("/home");
     } else {
       router.replace("/login");
     }

@@ -14,6 +14,8 @@ import {
 } from "../types";
 import { getSupabaseClient } from "./client";
 import {
+  EMPTY_SUITE_MODULE_DATA,
+  fetchProjectSuiteModulesFromSupabase,
   fetchSuiteModuleDataFromSupabase,
   SuiteModuleData,
 } from "./modulesRepository";
@@ -35,6 +37,127 @@ const ALL_MODULES: ModuleKey[] = [
   "mom",
   "dashboards",
 ];
+
+// Explicit projections — avoid `select("*")` and heavy JSON media arrays at boot
+const PEOPLE_COLS_004 =
+  "id,org_id,employee_id,first_name,last_name,phone,email,designation,department,role,discipline,status,dismissed_alert_ids";
+const PEOPLE_COLS_FALLBACK =
+  "id,org_id,employee_id,first_name,last_name,phone,email,designation,department,role,discipline,status";
+
+const PROJECT_COLS =
+  "id,code,name,client_name,location,currency,project_type,schedule_type,wbs_mode,start_date,end_date,pm_name,modules,enabled_modules,sla_config";
+
+const WBS_COLS_004 =
+  "id,project_id,parent_id,level_type,name,code,depth,execution_mode,stream_group,allow_rfi,sort_order,source_external_id,rolled_up_activity_count,planned_qty,qty_unit";
+const WBS_COLS_FALLBACK =
+  "id,project_id,parent_id,level_type,name,code,depth,execution_mode,stream_group,allow_rfi,sort_order";
+
+const REV_LIST_COLS_004 =
+  "rfi_id,revision_no,status,rfi_category,rfi_type,cost_or_time_impact,affects_quantity,boq_item_id,qty_delta,qty_unit,cost_impact_estimate,linked_hindrance_id,linked_item_id,extra_data,wbs_node_id,wbs_path,tower,floor,sub_location,element,discipline,template_id,activity_name,point_type,work_description,drawing_number,requested_inspection_at,site_contact_name,site_contact_phone,meeting_point,self_checked_by,declaration_accepted,prerequisite_rfi_number,checklist_answers,resubmission_response,summary_of_changes,submitted_at,assigned_at,review_started_at,decided_at,decided_by,decision,official_remarks,withdrawal_reason,revoke_reason,is_locked";
+const REV_LIST_COLS_003 =
+  "rfi_id,revision_no,status,rfi_type,cost_or_time_impact,linked_hindrance_id,linked_item_id,extra_data,wbs_node_id,wbs_path,tower,floor,sub_location,element,discipline,template_id,activity_name,point_type,work_description,drawing_number,requested_inspection_at,site_contact_name,site_contact_phone,meeting_point,self_checked_by,declaration_accepted,prerequisite_rfi_number,checklist_answers,resubmission_response,summary_of_changes,submitted_at,assigned_at,review_started_at,decided_at,decided_by,decision,official_remarks,withdrawal_reason,revoke_reason,is_locked";
+const REV_LIST_COLS_BASE =
+  "rfi_id,revision_no,status,wbs_node_id,wbs_path,tower,floor,sub_location,element,discipline,template_id,activity_name,point_type,work_description,drawing_number,requested_inspection_at,site_contact_name,site_contact_phone,meeting_point,self_checked_by,declaration_accepted,prerequisite_rfi_number,checklist_answers,resubmission_response,summary_of_changes,submitted_at,assigned_at,review_started_at,decided_at,decided_by,decision,official_remarks,withdrawal_reason,revoke_reason,is_locked";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type RawRow = Record<string, any>;
+
+function mapWbsRows(rawRows: RawRow[]): WbsNode[] {
+  const mapped: WbsNode[] = rawRows.map((w, idx) => ({
+    id: w.id,
+    projectId: w.project_id,
+    parentId: w.parent_id,
+    levelType: w.level_type,
+    name: w.name,
+    code: w.code ?? "",
+    depth: typeof w.depth === "number" ? w.depth : 1,
+    executionMode: w.execution_mode ?? "parallel",
+    streamGroup: w.stream_group ?? undefined,
+    allowRfi: Boolean(w.allow_rfi),
+    sortOrder: typeof w.sort_order === "number" ? w.sort_order : idx + 1,
+    sourceExternalId: w.source_external_id ?? undefined,
+    rolledUpActivityCount:
+      typeof w.rolled_up_activity_count === "number"
+        ? w.rolled_up_activity_count
+        : undefined,
+    plannedQty: w.planned_qty != null ? Number(w.planned_qty) : undefined,
+    qtyUnit: w.qty_unit ?? undefined,
+  }));
+
+  const wbsById = new Map(mapped.map((w) => [w.id, w]));
+  return mapped.map((w) => {
+    if (!w.parentId || w.depth > 1) return w;
+    let d = 1;
+    let cur = w.parentId ? wbsById.get(w.parentId) : undefined;
+    const seen = new Set<string>([w.id]);
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      d += 1;
+      cur = cur.parentId ? wbsById.get(cur.parentId) : undefined;
+    }
+    return { ...w, depth: d };
+  });
+}
+
+function mapRevisionRow(r: RawRow): RfiRevision {
+  const inferCat =
+    r.rfi_category ??
+    (r.rfi_type === "Technical query" ||
+    r.rfi_type === "Drawing clarification" ||
+    r.rfi_type === "Change"
+      ? "Request for Information"
+      : "Request for Inspection");
+  return {
+    revisionNo: r.revision_no,
+    status: r.status,
+    rfiCategory: inferCat,
+    rfiType: r.rfi_type ?? "Inspection",
+    costOrTimeImpact: Boolean(r.cost_or_time_impact),
+    affectsQuantity: Boolean(r.affects_quantity),
+    boqItemId: r.boq_item_id ?? undefined,
+    qtyDelta: r.qty_delta != null ? Number(r.qty_delta) : undefined,
+    qtyUnit: r.qty_unit ?? undefined,
+    costImpactEstimate:
+      r.cost_impact_estimate != null ? Number(r.cost_impact_estimate) : undefined,
+    linkedHindranceId: r.linked_hindrance_id ?? undefined,
+    linkedItemId: r.linked_item_id ?? undefined,
+    extraData: r.extra_data ?? {},
+    wbsNodeId: r.wbs_node_id ?? undefined,
+    wbsPath: r.wbs_path ?? undefined,
+    tower: r.tower,
+    floor: r.floor ?? "",
+    subLocation: r.sub_location,
+    element: r.element,
+    discipline: r.discipline,
+    templateId: r.template_id ?? "",
+    activityName: r.activity_name,
+    pointType: r.point_type,
+    workDescription: r.work_description,
+    drawingNumber: r.drawing_number,
+    requestedInspectionAt: r.requested_inspection_at,
+    siteContactName: r.site_contact_name,
+    siteContactPhone: r.site_contact_phone,
+    meetingPoint: r.meeting_point ?? undefined,
+    selfCheckedBy: r.self_checked_by,
+    declarationAccepted: r.declaration_accepted,
+    prerequisiteRfiNumber: r.prerequisite_rfi_number ?? undefined,
+    checklistAnswers: r.checklist_answers ?? [],
+    attachments: r.attachments ?? [],
+    qcAttachments: r.qc_attachments ?? [],
+    resubmissionResponse: r.resubmission_response ?? undefined,
+    summaryOfChanges: r.summary_of_changes ?? undefined,
+    submittedAt: r.submitted_at ?? undefined,
+    assignedAt: r.assigned_at ?? undefined,
+    reviewStartedAt: r.review_started_at ?? undefined,
+    decidedAt: r.decided_at ?? undefined,
+    decidedBy: r.decided_by ?? undefined,
+    decision: r.decision ?? undefined,
+    officialRemarks: r.official_remarks ?? undefined,
+    withdrawalReason: r.withdrawal_reason ?? undefined,
+    revokeReason: r.revoke_reason ?? undefined,
+    isLocked: r.is_locked,
+  };
+}
 
 /** Upload a data-URL photo to Supabase Storage bucket `rfi-photos` and return a signed/public path */
 export async function uploadAttachmentToStorage(
@@ -60,6 +183,7 @@ export async function uploadAttachmentToStorage(
       .createSignedUrl(path, 60 * 60 * 24 * 7);
     return {
       ...att,
+      storagePath: path,
       dataUrl: signed?.signedUrl ?? att.dataUrl,
     };
   } catch {
@@ -67,59 +191,85 @@ export async function uploadAttachmentToStorage(
   }
 }
 
-export async function fetchAllAppDataFromSupabase(): Promise<
-  ({
-    orgs: Organization[];
-    people: CompanyPerson[];
-    projects: Project[];
-    projectMembers: ProjectMember[];
-    wbsNodes: WbsNode[];
-    templates: ChecklistTemplate[];
-    inviteCodes: InviteCode[];
-    rfis: RfiRecord[];
-    delegations: Delegation[];
-  } & SuiteModuleData) | null
-> {
+export interface BootstrapIdentityData {
+  orgs: Organization[];
+  people: CompanyPerson[];
+  projects: Project[];
+  projectMembers: ProjectMember[];
+  templates: ChecklistTemplate[];
+  inviteCodes: InviteCode[];
+  delegations: Delegation[];
+  rfis: RfiRecord[];
+}
+
+/**
+ * Fast Boot Fetcher (Phase 2 optimization):
+ * Fetches identity, project headers, lightweight RFI summaries (excluding heavy
+ * attachment JSON arrays) and audit summaries cleanly in 1 parallel burst.
+ * Modules 2-13 + WBS trees are fetched lazily per project via `fetchProjectWorkspaceFromSupabase`.
+ */
+export async function fetchBootstrapIdentityFromSupabase(): Promise<BootstrapIdentityData | null> {
   const supabase = getSupabaseClient();
   if (!supabase) return null;
+
+  const peopleQuery = async () => {
+    const res = await supabase.from("company_people").select(PEOPLE_COLS_004);
+    if (res.error) return supabase.from("company_people").select(PEOPLE_COLS_FALLBACK);
+    return res;
+  };
+
+  const revsSummaryQuery = async () => {
+    const r4 = await supabase
+      .from("rfi_revisions")
+      .select(REV_LIST_COLS_004)
+      .order("revision_no", { ascending: true });
+    if (!r4.error) return r4;
+    const r3 = await supabase
+      .from("rfi_revisions")
+      .select(REV_LIST_COLS_003)
+      .order("revision_no", { ascending: true });
+    if (!r3.error) return r3;
+    return supabase
+      .from("rfi_revisions")
+      .select(REV_LIST_COLS_BASE)
+      .order("revision_no", { ascending: true });
+  };
 
   const [
     orgsRes,
     peopleRes,
     projectsRes,
     membersRes,
-    wbsRes,
     tplRes,
     invRes,
+    delRes,
     rfisRes,
     revsRes,
     auditRes,
-    delRes,
   ] = await Promise.all([
-    supabase.from("organizations").select("*"),
-    supabase.from("company_people").select("*"),
-    supabase.from("projects").select("*").order("created_at", { ascending: false }),
-    supabase.from("project_members").select("*"),
-    supabase.from("wbs_nodes").select("*"),
-    supabase.from("checklist_templates").select("*"),
-    supabase.from("invite_codes").select("*").order("created_at", { ascending: false }),
-    supabase.from("rfis").select("*").order("updated_at", { ascending: false }),
-    supabase.from("rfi_revisions").select("*").order("revision_no", { ascending: true }),
-    supabase.from("rfi_audit_events").select("*").order("server_time", { ascending: true }),
-    supabase.from("delegations").select("*"),
+    supabase.from("organizations").select("id,name,type"),
+    peopleQuery(),
+    supabase.from("projects").select(PROJECT_COLS).order("created_at", { ascending: false }),
+    supabase.from("project_members").select("id,project_id,person_id,role,discipline,active"),
+    supabase.from("checklist_templates").select("id,discipline,activity_name,point_type,mandatory_attachments,items"),
+    supabase.from("invite_codes").select("id,code,project_id,org_id,role,discipline,created_at,expires_at,used_by_email").order("created_at", { ascending: false }),
+    supabase.from("delegations").select("id,project_id,from_person_id,to_person_id,start_date,end_date"),
+    supabase.from("rfis").select("id,project_id,rfi_number,contractor_org_id,contractor_org_name,created_by_person_id,created_by_name,assigned_to_person_id,assigned_to_name,current_revision,status,created_at,updated_at").order("updated_at", { ascending: false }),
+    revsSummaryQuery(),
+    supabase.from("rfi_audit_events").select("id,rfi_id,revision_no,event_type,actor_id,actor_name,actor_role,actor_company,on_behalf_of_name,server_time,device_time,reason,details").order("server_time", { ascending: true }),
   ]);
 
   if (orgsRes.error || peopleRes.error || projectsRes.error) {
     return null;
   }
 
-  const orgs: Organization[] = (orgsRes.data ?? []).map((o) => ({
+  const orgs: Organization[] = (orgsRes.data ?? []).map((o: RawRow) => ({
     id: o.id,
     name: o.name,
     type: o.type,
   }));
 
-  const people: CompanyPerson[] = (peopleRes.data ?? []).map((p) => ({
+  const people: CompanyPerson[] = (peopleRes.data ?? []).map((p: RawRow) => ({
     id: p.id,
     orgId: p.org_id,
     employeeId: p.employee_id,
@@ -132,9 +282,12 @@ export async function fetchAllAppDataFromSupabase(): Promise<
     role: p.role,
     discipline: p.discipline ?? undefined,
     status: p.status,
+    dismissedAlertIds: Array.isArray(p.dismissed_alert_ids)
+      ? p.dismissed_alert_ids
+      : undefined,
   }));
 
-  const projects: Project[] = (projectsRes.data ?? []).map((p) => ({
+  const projects: Project[] = (projectsRes.data ?? []).map((p: RawRow) => ({
     id: p.id,
     code: p.code,
     name: p.name,
@@ -157,7 +310,7 @@ export async function fetchAllAppDataFromSupabase(): Promise<
     },
   }));
 
-  const projectMembers: ProjectMember[] = (membersRes.data ?? []).map((m) => ({
+  const projectMembers: ProjectMember[] = (membersRes.data ?? []).map((m: RawRow) => ({
     id: m.id,
     projectId: m.project_id,
     personId: m.person_id,
@@ -166,36 +319,7 @@ export async function fetchAllAppDataFromSupabase(): Promise<
     active: m.active,
   }));
 
-  const rawWbs: WbsNode[] = (wbsRes.data ?? []).map((w, idx) => ({
-    id: w.id,
-    projectId: w.project_id,
-    parentId: w.parent_id,
-    levelType: w.level_type,
-    name: w.name,
-    code: w.code ?? "",
-    depth: typeof w.depth === "number" ? w.depth : 1,
-    executionMode: w.execution_mode ?? "parallel",
-    streamGroup: w.stream_group ?? undefined,
-    allowRfi: Boolean(w.allow_rfi),
-    sortOrder: typeof w.sort_order === "number" ? w.sort_order : idx + 1,
-  }));
-
-  // Backfill depth/code in memory for legacy rows created prior to migration 002
-  const wbsById = new Map(rawWbs.map((w) => [w.id, w]));
-  const wbsNodes: WbsNode[] = rawWbs.map((w) => {
-    if (!w.parentId || w.depth > 1) return w;
-    let d = 1;
-    let cur = w.parentId ? wbsById.get(w.parentId) : undefined;
-    const seen = new Set<string>([w.id]);
-    while (cur && !seen.has(cur.id)) {
-      seen.add(cur.id);
-      d += 1;
-      cur = cur.parentId ? wbsById.get(cur.parentId) : undefined;
-    }
-    return { ...w, depth: d };
-  });
-
-  const templates: ChecklistTemplate[] = (tplRes.data ?? []).map((t) => ({
+  const templates: ChecklistTemplate[] = (tplRes.data ?? []).map((t: RawRow) => ({
     id: t.id,
     discipline: t.discipline,
     activityName: t.activity_name,
@@ -204,7 +328,7 @@ export async function fetchAllAppDataFromSupabase(): Promise<
     items: t.items ?? [],
   }));
 
-  const inviteCodes: InviteCode[] = (invRes.data ?? []).map((c) => ({
+  const inviteCodes: InviteCode[] = (invRes.data ?? []).map((c: RawRow) => ({
     id: c.id,
     code: c.code,
     projectId: c.project_id,
@@ -216,57 +340,24 @@ export async function fetchAllAppDataFromSupabase(): Promise<
     usedByEmail: c.used_by_email ?? undefined,
   }));
 
+  const delegations: Delegation[] = (delRes.data ?? []).map((d: RawRow) => ({
+    id: d.id,
+    projectId: d.project_id,
+    fromPersonId: d.from_person_id,
+    toPersonId: d.to_person_id,
+    startDate: d.start_date,
+    endDate: d.end_date,
+  }));
+
   const revsByRfi = new Map<string, RfiRevision[]>();
-  (revsRes.data ?? []).forEach((r) => {
+  (revsRes.data ?? []).forEach((r: RawRow) => {
     const list = revsByRfi.get(r.rfi_id) ?? [];
-    list.push({
-      revisionNo: r.revision_no,
-      status: r.status,
-      rfiType: r.rfi_type ?? "Inspection",
-      costOrTimeImpact: Boolean(r.cost_or_time_impact),
-      linkedHindranceId: r.linked_hindrance_id ?? undefined,
-      linkedItemId: r.linked_item_id ?? undefined,
-      extraData: r.extra_data ?? {},
-      wbsNodeId: r.wbs_node_id ?? undefined,
-      wbsPath: r.wbs_path ?? undefined,
-      tower: r.tower,
-      floor: r.floor ?? "",
-      subLocation: r.sub_location,
-      element: r.element,
-      discipline: r.discipline,
-      templateId: r.template_id ?? "",
-      activityName: r.activity_name,
-      pointType: r.point_type,
-      workDescription: r.work_description,
-      drawingNumber: r.drawing_number,
-      requestedInspectionAt: r.requested_inspection_at,
-      siteContactName: r.site_contact_name,
-      siteContactPhone: r.site_contact_phone,
-      meetingPoint: r.meeting_point ?? undefined,
-      selfCheckedBy: r.self_checked_by,
-      declarationAccepted: r.declaration_accepted,
-      prerequisiteRfiNumber: r.prerequisite_rfi_number ?? undefined,
-      checklistAnswers: r.checklist_answers ?? [],
-      attachments: r.attachments ?? [],
-      qcAttachments: r.qc_attachments ?? [],
-      resubmissionResponse: r.resubmission_response ?? undefined,
-      summaryOfChanges: r.summary_of_changes ?? undefined,
-      submittedAt: r.submitted_at ?? undefined,
-      assignedAt: r.assigned_at ?? undefined,
-      reviewStartedAt: r.review_started_at ?? undefined,
-      decidedAt: r.decided_at ?? undefined,
-      decidedBy: r.decided_by ?? undefined,
-      decision: r.decision ?? undefined,
-      officialRemarks: r.official_remarks ?? undefined,
-      withdrawalReason: r.withdrawal_reason ?? undefined,
-      revokeReason: r.revoke_reason ?? undefined,
-      isLocked: r.is_locked,
-    });
+    list.push(mapRevisionRow(r));
     revsByRfi.set(r.rfi_id, list);
   });
 
   const auditByRfi = new Map<string, RfiAuditEvent[]>();
-  (auditRes.data ?? []).forEach((a) => {
+  (auditRes.data ?? []).forEach((a: RawRow) => {
     const list = auditByRfi.get(a.rfi_id) ?? [];
     list.push({
       id: a.id,
@@ -286,7 +377,7 @@ export async function fetchAllAppDataFromSupabase(): Promise<
     auditByRfi.set(a.rfi_id, list);
   });
 
-  const rfis: RfiRecord[] = (rfisRes.data ?? []).map((r) => ({
+  const rfis: RfiRecord[] = (rfisRes.data ?? []).map((r: RawRow) => ({
     id: r.id,
     projectId: r.project_id,
     rfiNumber: r.rfi_number,
@@ -304,32 +395,126 @@ export async function fetchAllAppDataFromSupabase(): Promise<
     updatedAt: r.updated_at,
   }));
 
-  const delegations: Delegation[] = (delRes.data ?? []).map((d) => ({
-    id: d.id,
-    projectId: d.project_id,
-    fromPersonId: d.from_person_id,
-    toPersonId: d.to_person_id,
-    startDate: d.start_date,
-    endDate: d.end_date,
-  }));
-
-  const suiteData = await fetchSuiteModuleDataFromSupabase();
-
   return {
     orgs,
     people,
     projects,
     projectMembers,
-    wbsNodes,
     templates,
     inviteCodes,
-    rfis,
     delegations,
+    rfis,
+  };
+}
+
+/**
+ * Lazy Per-Project Workspace Loader:
+ * Fetches WBS nodes + only enabled suite modules filtered to `.eq("project_id", projectId)`.
+ */
+export async function fetchProjectWorkspaceFromSupabase(
+  projectId: string,
+  enabledModules?: ModuleKey[]
+): Promise<{ wbsNodes: WbsNode[]; suiteData: SuiteModuleData }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    return { wbsNodes: [], suiteData: { ...EMPTY_SUITE_MODULE_DATA } };
+  }
+
+  const wbsQuery = async () => {
+    const r4 = await supabase
+      .from("wbs_nodes")
+      .select(WBS_COLS_004)
+      .eq("project_id", projectId)
+      .order("sort_order", { ascending: true });
+    if (!r4.error) return r4;
+    return supabase
+      .from("wbs_nodes")
+      .select(WBS_COLS_FALLBACK)
+      .eq("project_id", projectId)
+      .order("sort_order", { ascending: true });
+  };
+
+  const [wbsRes, suiteData] = await Promise.all([
+    wbsQuery(),
+    fetchProjectSuiteModulesFromSupabase(projectId, enabledModules),
+  ]);
+
+  return {
+    wbsNodes: mapWbsRows(wbsRes.data ?? []),
+    suiteData,
+  };
+}
+
+/**
+ * On-demand attachment fetcher for RFI detail/edit pages (resolving any storagePath URLs cleanly).
+ */
+export async function fetchRfiAttachmentsFromSupabase(
+  rfiId: string
+): Promise<Map<number, { attachments: RfiAttachment[]; qcAttachments: RfiAttachment[] }>> {
+  const result = new Map<
+    number,
+    { attachments: RfiAttachment[]; qcAttachments: RfiAttachment[] }
+  >();
+  const supabase = getSupabaseClient();
+  if (!supabase) return result;
+
+  const { data } = await supabase
+    .from("rfi_revisions")
+    .select("revision_no,attachments,qc_attachments")
+    .eq("rfi_id", rfiId);
+
+  if (!data) return result;
+
+  for (const row of data) {
+    const rawAtts = (row.attachments ?? []) as RfiAttachment[];
+    const rawQc = (row.qc_attachments ?? []) as RfiAttachment[];
+
+    const refreshSigned = async (list: RfiAttachment[]) =>
+      Promise.all(
+        list.map(async (att) => {
+          if (!att.storagePath) return att;
+          const { data: signed } = await supabase.storage
+            .from("rfi-photos")
+            .createSignedUrl(att.storagePath, 60 * 60 * 12);
+          return signed?.signedUrl ? { ...att, dataUrl: signed.signedUrl } : att;
+        })
+      );
+
+    result.set(row.revision_no, {
+      attachments: await refreshSigned(rawAtts),
+      qcAttachments: await refreshSigned(rawQc),
+    });
+  }
+
+  return result;
+}
+
+/** Legacy full-table loader retained for fallback compatibility */
+export async function fetchAllAppDataFromSupabase(): Promise<
+  (BootstrapIdentityData & { wbsNodes: WbsNode[] } & SuiteModuleData) | null
+> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return null;
+
+  const boot = await fetchBootstrapIdentityFromSupabase();
+  if (!boot) return null;
+
+  const [wbsRes, suiteData] = await Promise.all([
+    supabase.from("wbs_nodes").select(WBS_COLS_FALLBACK),
+    fetchSuiteModuleDataFromSupabase(),
+  ]);
+
+  return {
+    ...boot,
+    wbsNodes: mapWbsRows(wbsRes.data ?? []),
     ...suiteData,
   };
 }
 
-export async function syncRfiRecordToSupabase(rfi: RfiRecord): Promise<void> {
+export async function syncRfiRecordToSupabase(
+  rfi: RfiRecord,
+  targetRevisionNo?: number
+): Promise<void> {
   const supabase = getSupabaseClient();
   if (!supabase) return;
 
@@ -352,7 +537,12 @@ export async function syncRfiRecordToSupabase(rfi: RfiRecord): Promise<void> {
     console.error("Supabase rfis upsert error:", rfiErr.message);
   }
 
-  for (const rev of rfi.revisions) {
+  const revsToSync =
+    targetRevisionNo != null
+      ? rfi.revisions.filter((rev) => rev.revisionNo === targetRevisionNo)
+      : rfi.revisions;
+
+  for (const rev of revsToSync) {
     const baseRow = {
       rfi_id: rfi.id,
       revision_no: rev.revisionNo,
@@ -393,7 +583,7 @@ export async function syncRfiRecordToSupabase(rfi: RfiRecord): Promise<void> {
       is_locked: rev.isLocked,
     };
 
-    const extendedRow = {
+    const extendedRow003 = {
       ...baseRow,
       rfi_type: rev.rfiType ?? "Inspection",
       cost_or_time_impact: Boolean(rev.costOrTimeImpact),
@@ -402,17 +592,31 @@ export async function syncRfiRecordToSupabase(rfi: RfiRecord): Promise<void> {
       extra_data: rev.extraData ?? {},
     };
 
-    const { error: revErr } = await supabase
-      .from("rfi_revisions")
-      .upsert(extendedRow, { onConflict: "rfi_id,revision_no" });
+    const extendedRow004 = {
+      ...extendedRow003,
+      rfi_category: rev.rfiCategory ?? "Request for Inspection",
+      affects_quantity: Boolean(rev.affectsQuantity),
+      boq_item_id: rev.boqItemId ?? null,
+      qty_delta: rev.qtyDelta ?? null,
+      qty_unit: rev.qtyUnit ?? null,
+      cost_impact_estimate: rev.costImpactEstimate ?? null,
+    };
 
-    if (revErr) {
-      // Fallback for pre-migration 003 live schemas so existing RFI sync never breaks
-      const { error: fallbackErr } = await supabase
+    const { error: err004 } = await supabase
+      .from("rfi_revisions")
+      .upsert(extendedRow004, { onConflict: "rfi_id,revision_no" });
+
+    if (err004) {
+      const { error: err003 } = await supabase
         .from("rfi_revisions")
-        .upsert(baseRow, { onConflict: "rfi_id,revision_no" });
-      if (fallbackErr) {
-        console.error("Supabase rfi_revisions upsert error:", fallbackErr.message);
+        .upsert(extendedRow003, { onConflict: "rfi_id,revision_no" });
+      if (err003) {
+        const { error: fallbackErr } = await supabase
+          .from("rfi_revisions")
+          .upsert(baseRow, { onConflict: "rfi_id,revision_no" });
+        if (fallbackErr) {
+          console.error("Supabase rfi_revisions upsert error:", fallbackErr.message);
+        }
       }
     }
   }
@@ -444,7 +648,8 @@ export async function insertAuditEventToSupabase(evt: RfiAuditEvent): Promise<vo
 export async function upsertWbsNodesToSupabase(nodes: WbsNode[]): Promise<void> {
   const supabase = getSupabaseClient();
   if (!supabase || nodes.length === 0) return;
-  const rows = nodes.map((n) => ({
+
+  const baseRows = nodes.map((n) => ({
     id: n.id,
     project_id: n.projectId,
     parent_id: n.parentId,
@@ -457,9 +662,21 @@ export async function upsertWbsNodesToSupabase(nodes: WbsNode[]): Promise<void> 
     allow_rfi: Boolean(n.allowRfi),
     sort_order: n.sortOrder,
   }));
-  const { error } = await supabase.from("wbs_nodes").upsert(rows);
+
+  const rows004 = nodes.map((n, idx) => ({
+    ...baseRows[idx],
+    source_external_id: n.sourceExternalId ?? null,
+    rolled_up_activity_count: n.rolledUpActivityCount ?? 0,
+    planned_qty: n.plannedQty ?? null,
+    qty_unit: n.qtyUnit ?? null,
+  }));
+
+  const { error } = await supabase.from("wbs_nodes").upsert(rows004);
   if (error) {
-    console.error("Supabase wbs_nodes upsert error:", error.message);
+    const { error: fallbackErr } = await supabase.from("wbs_nodes").upsert(baseRows);
+    if (fallbackErr) {
+      console.error("Supabase wbs_nodes upsert error:", fallbackErr.message);
+    }
   }
 }
 

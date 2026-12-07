@@ -18,6 +18,7 @@ import {
   WbsSelectionValue,
 } from "@/components/WbsCascadingSelector";
 import { DynamicModuleFields } from "@/components/DynamicModuleFields";
+import { prepareSitePhotoMedia } from "@/lib/media/uploadMedia";
 import { useApp } from "@/lib/store/AppContext";
 import {
   ManpowerLogRecord,
@@ -52,6 +53,7 @@ function MobileFieldInner() {
     wbsNodes,
     currentUser,
     currentOrg,
+    isCloudConnected,
     sitePhotos,
     dprEntries,
     safetyRecords,
@@ -91,6 +93,7 @@ function MobileFieldInner() {
     null
   );
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string>("");
+  const [photoStoragePath, setPhotoStoragePath] = useState<string | undefined>(undefined);
 
   // DPR state (Module 8)
   const [dprWeather, setDprWeather] = useState("Clear");
@@ -162,16 +165,16 @@ function MobileFieldInner() {
     }
   };
 
-  const handleFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        setPhotoPreviewUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    const prepared = await prepareSitePhotoMedia({
+      file,
+      projectId,
+      isCloudConnected,
+    });
+    setPhotoPreviewUrl(prepared.dataUrl);
+    setPhotoStoragePath(prepared.storagePath);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -194,10 +197,12 @@ function MobileFieldInner() {
         takenBy: fullUserName,
         isVideo: false,
         dataUrl: photoPreviewUrl || undefined,
+        storagePath: photoStoragePath,
         extraData,
       });
       setPhotoCaption("");
       setPhotoPreviewUrl("");
+      setPhotoStoragePath(undefined);
       setSavedBanner(`Saved Site Photograph ${code}`);
     } else if (tab === "dpr") {
       const qty = Number(dprQtyToday) || 0;

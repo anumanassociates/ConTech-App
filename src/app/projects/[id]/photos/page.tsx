@@ -10,6 +10,7 @@ import {
   WbsCascadingSelector,
   WbsSelectionValue,
 } from "@/components/WbsCascadingSelector";
+import { prepareSitePhotoMedia } from "@/lib/media/uploadMedia";
 import { useApp } from "@/lib/store/AppContext";
 import { canUserSeeModuleRecord } from "@/lib/workflow";
 import { SitePhotoRecord } from "@/lib/modules/types";
@@ -20,7 +21,7 @@ export default function SitePhotographsPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
-  const { projects, wbsNodes, sitePhotos, currentUser, currentOrg, addSitePhoto } = useApp();
+  const { projects, wbsNodes, sitePhotos, currentUser, currentOrg, isCloudConnected, addSitePhoto } = useApp();
   const project = projects.find((p) => p.id === id);
 
   const [categoryFilter, setCategoryFilter] = useState("All");
@@ -39,6 +40,7 @@ export default function SitePhotographsPage({
   const [linkedRecordRef, setLinkedRecordRef] = useState("");
   const [isVideo, setIsVideo] = useState(false);
   const [dataUrl, setDataUrl] = useState<string | undefined>(undefined);
+  const [storagePath, setStoragePath] = useState<string | undefined>(undefined);
   const [extraData, setExtraData] = useState<Record<string, string | number | boolean>>({});
 
   if (!project || !currentUser) {
@@ -65,14 +67,16 @@ export default function SitePhotographsPage({
     }
   };
 
-  const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") setDataUrl(reader.result);
-    };
-    reader.readAsDataURL(file);
+    const prepared = await prepareSitePhotoMedia({
+      file,
+      projectId: id,
+      isCloudConnected,
+    });
+    setDataUrl(prepared.dataUrl);
+    setStoragePath(prepared.storagePath);
   };
 
   const handleSave = (e: React.FormEvent) => {
@@ -98,12 +102,14 @@ export default function SitePhotographsPage({
       linkedRecordRef: linkedRecordRef || undefined,
       isVideo,
       dataUrl,
+      storagePath,
       extraData,
     });
     setCaption("");
     setLocationText("");
     setLinkedRecordRef("");
     setDataUrl(undefined);
+    setStoragePath(undefined);
     setExtraData({});
     setShowAdd(false);
   };

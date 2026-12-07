@@ -38,6 +38,7 @@ create table if not exists public.company_people (
   ),
   discipline text,
   status text not null default 'Active' check (status in ('Active', 'In-Active')),
+  dismissed_alert_ids jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now()
 );
 
@@ -99,6 +100,10 @@ create table if not exists public.wbs_nodes (
   stream_group text,
   allow_rfi boolean not null default false,
   sort_order int not null default 0,
+  source_external_id text,
+  rolled_up_activity_count int not null default 0,
+  planned_qty numeric,
+  qty_unit text,
   created_at timestamptz not null default now()
 );
 
@@ -161,10 +166,18 @@ create table if not exists public.rfi_revisions (
   rfi_id uuid not null references public.rfis(id) on delete cascade,
   revision_no int not null,
   status text not null,
+  rfi_category text not null default 'Request for Inspection' check (
+    rfi_category in ('Request for Inspection', 'Request for Information')
+  ),
   rfi_type text not null default 'Inspection' check (
     rfi_type in ('Inspection', 'Material approval', 'Technical query', 'Drawing clarification', 'Change')
   ),
   cost_or_time_impact boolean not null default false,
+  affects_quantity boolean not null default false,
+  boq_item_id uuid,
+  qty_delta numeric,
+  qty_unit text,
+  cost_impact_estimate numeric,
   linked_hindrance_id uuid,
   linked_item_id uuid,
   extra_data jsonb not null default '{}'::jsonb,
@@ -273,6 +286,7 @@ create table if not exists public.site_photos (
   linked_record_ref text,
   is_video boolean not null default false,
   data_url text,
+  storage_path text,
   extra_data jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );

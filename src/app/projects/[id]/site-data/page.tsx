@@ -3,9 +3,12 @@
 import React, { use } from "react";
 import Link from "next/link";
 import { WebShell } from "@/components/WebShell";
-import { useApp } from "@/lib/store/AppContext";
-import { MODULE_DEFINITIONS, PROJECT_TYPE_LABELS } from "@/lib/modules/types";
-import { getModuleFields } from "@/lib/modules/fieldCatalog";
+import {
+  useProjectStore,
+  useRfiStore,
+  useSuiteModules,
+} from "@/lib/store/AppContext";
+import { MODULE_DEFINITIONS, ModuleKey, PROJECT_TYPE_LABELS } from "@/lib/modules/types";
 
 export default function ProjectSiteDataPage({
   params,
@@ -13,9 +16,9 @@ export default function ProjectSiteDataPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
+  const { projects } = useProjectStore();
+  const { rfis } = useRfiStore();
   const {
-    projects,
-    rfis,
     sitePhotos,
     projectDocuments,
     safetyRecords,
@@ -28,10 +31,13 @@ export default function ProjectSiteDataPage({
     manpowerLogs,
     scheduleActivities,
     momMeetings,
-  } = useApp();
+  } = useSuiteModules();
 
   const project = projects.find((p) => p.id === id);
   const pType = project?.projectType ?? "commercial";
+  const enabledSet = new Set<ModuleKey>(
+    project?.enabledModules ?? MODULE_DEFINITIONS.map((m) => m.key)
+  );
 
   const countByKey: Record<string, number> = {
     rfi: rfis.filter((x) => x.projectId === id).length,
@@ -81,50 +87,55 @@ export default function ProjectSiteDataPage({
           </Link>
         </div>
 
-        {groups.map((grp) => (
-          <div key={grp} className="space-y-3">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-[#747686]">
-              {grp}
-            </h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {MODULE_DEFINITIONS.filter((m) => m.group === grp).map((mod) => {
-                const fieldCount = getModuleFields(mod.moduleNo, pType).length;
-                const recCount = countByKey[mod.key] ?? 0;
-                return (
-                  <Link
-                    key={mod.key}
-                    href={`/projects/${id}/${mod.routeSegment}`}
-                    className="bg-[#FFFFFF] border border-[#C4C5D7] hover:border-[#0037B0] rounded-[8px] p-5 flex flex-col justify-between gap-3 transition-colors"
-                  >
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono-tabular text-[11px] font-bold px-2 py-0.5 rounded bg-[#E0E1F4] text-[#0037B0]">
-                          Module {mod.moduleNo}
+        {groups.map((grp) => {
+          const grpModules = MODULE_DEFINITIONS.filter(
+            (m) => m.group === grp && enabledSet.has(m.key)
+          );
+          if (grpModules.length === 0) return null;
+          return (
+            <div key={grp} className="space-y-3">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[#747686]">
+                {grp}
+              </h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {grpModules.map((mod) => {
+                  const recCount = countByKey[mod.key] ?? 0;
+                  return (
+                    <Link
+                      key={mod.key}
+                      href={`/projects/${id}/${mod.routeSegment}`}
+                      className="bg-[#FFFFFF] border border-[#C4C5D7] hover:border-[#0037B0] rounded-[8px] p-5 flex flex-col justify-between gap-3 transition-colors"
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono-tabular text-[11px] font-bold px-2 py-0.5 rounded bg-[#E0E1F4] text-[#0037B0]">
+                            Module {mod.moduleNo}
+                          </span>
+                          <span className="font-mono-tabular text-[11px] font-bold text-[#434655]">
+                            {mod.key === "dashboards" ? "Live Auto" : `${recCount} records`}
+                          </span>
+                        </div>
+                        <h3 className="font-headline font-bold text-base text-[#191C1E]">
+                          {mod.name}
+                        </h3>
+                        <p className="text-xs text-[#434655]">{mod.description}</p>
+                      </div>
+                      <div className="pt-2 border-t border-[#ECEEF0] flex items-center justify-between text-[11px] text-[#747686]">
+                        <span>
+                          In: <strong>{mod.enteredBy}</strong> · Verify:{" "}
+                          <strong>{mod.verifiedBy}</strong>
                         </span>
-                        <span className="font-mono-tabular text-[11px] font-bold text-[#434655]">
-                          {mod.key === "dashboards" ? "Live Auto" : `${recCount} records`}
+                        <span className="font-mono-tabular text-[#006A63] font-bold">
+                          Active →
                         </span>
                       </div>
-                      <h3 className="font-headline font-bold text-base text-[#191C1E]">
-                        {mod.name}
-                      </h3>
-                      <p className="text-xs text-[#434655]">{mod.description}</p>
-                    </div>
-                    <div className="pt-2 border-t border-[#ECEEF0] flex items-center justify-between text-[11px] text-[#747686]">
-                      <span>
-                        In: <strong>{mod.enteredBy}</strong> · Verify:{" "}
-                        <strong>{mod.verifiedBy}</strong>
-                      </span>
-                      <span className="font-mono-tabular text-[#006A63] font-bold">
-                        {fieldCount} fields
-                      </span>
-                    </div>
-                  </Link>
-                );
-              })}
+                    </Link>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </WebShell>
   );

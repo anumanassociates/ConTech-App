@@ -39,7 +39,7 @@ export default function LoginPage() {
       setError(res.error ?? "Sign in failed");
       return;
     }
-    router.push("/projects");
+    router.push("/home");
   };
 
   const handleInviteSignUp = async (e: React.FormEvent) => {
@@ -71,7 +71,7 @@ export default function LoginPage() {
       setMode("signin");
       return;
     }
-    router.push("/projects");
+    router.push("/home");
   };
 
   const handleForgot = async (e: React.FormEvent) => {
@@ -374,7 +374,7 @@ export default function LoginPage() {
                     type="button"
                     onClick={() => {
                       signInAsPerson(p.id);
-                      router.push("/projects");
+                      router.push("/home");
                     }}
                     className="px-2.5 py-1 rounded-[4px] border border-[#C4C5D7] bg-[#F2F4F6] hover:bg-[#E0E1F4] text-[11px] font-bold text-[#191C1E]"
                   >
