@@ -32,7 +32,7 @@ export function MobileShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { currentUser, people, rfis, signInAsPerson } = useApp();
+  const { isCloudConnected, currentUser, people, rfis, signInAsPerson, signOut } = useApp();
   const [showAlerts, setShowAlerts] = useState(false);
   const [showUsers, setShowUsers] = useState(false);
 
@@ -124,42 +124,49 @@ export function MobileShell({
         {/* User Switcher Sheet */}
         {showUsers && (
           <div className="absolute top-14 right-3 w-64 bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-2 z-50">
-            <div className="px-2 py-1 text-[10px] font-bold uppercase text-[#747686]">
-              Switch Mobile User
-            </div>
-            <div className="max-h-56 overflow-y-auto divide-y divide-[#ECEEF0]">
-              {people
-                .filter((p) => p.status === "Active")
-                .map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => {
-                      signInAsPerson(p.id);
-                      setShowUsers(false);
-                    }}
-                    className={`w-full text-left px-2 py-1.5 text-xs rounded ${
-                      currentUser?.id === p.id ? "bg-[#E0E1F4] font-bold" : ""
-                    }`}
-                  >
-                    <div>
-                      {p.firstName} {p.lastName}
-                    </div>
-                    <div className="text-[10px] text-[#434655]">
-                      {p.role.replace("_", " ")} · {p.department}
-                    </div>
-                  </button>
-                ))}
-            </div>
+            {!isCloudConnected && (
+              <>
+                <div className="px-2 py-1 text-[10px] font-bold uppercase text-[#747686]">
+                  Switch Mobile User (Demo)
+                </div>
+                <div className="max-h-56 overflow-y-auto divide-y divide-[#ECEEF0]">
+                  {people
+                    .filter((p) => p.status === "Active")
+                    .map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          signInAsPerson(p.id);
+                          setShowUsers(false);
+                        }}
+                        className={`w-full text-left px-2 py-1.5 text-xs rounded ${
+                          currentUser?.id === p.id ? "bg-[#E0E1F4] font-bold" : ""
+                        }`}
+                      >
+                        <div>
+                          {p.firstName} {p.lastName}
+                        </div>
+                        <div className="text-[10px] text-[#434655]">
+                          {p.role.replace("_", " ")} · {p.department}
+                        </div>
+                      </button>
+                    ))}
+                </div>
+              </>
+            )}
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
+                await signOut();
                 setShowUsers(false);
                 router.push("/m/login");
               }}
-              className="w-full mt-1 pt-1.5 border-t border-[#ECEEF0] text-center text-xs font-bold text-[#0037B0]"
+              className={`w-full text-center text-xs font-bold text-[#BA1A1A] py-1.5 ${
+                !isCloudConnected ? "mt-1 pt-1.5 border-t border-[#ECEEF0]" : ""
+              }`}
             >
-              Mobile Login / Invite Sign-up
+              Sign out to Login
             </button>
           </div>
         )}

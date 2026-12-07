@@ -7,20 +7,28 @@ import { useApp } from "@/lib/store/AppContext";
 
 export default function MobileLoginPage() {
   const router = useRouter();
-  const { signIn, signUpWithInvite, people, signInAsPerson } = useApp();
+  const { isCloudConnected, signIn, signUpWithInvite, people, signInAsPerson } =
+    useApp();
   const [tab, setTab] = useState<"signin" | "signup">("signin");
-  const [email, setEmail] = useState("pj@apexinfra.com");
-  const [password, setPassword] = useState("••••••••••");
-  const [inviteCode, setInviteCode] = useState("APEX-RES-2026");
+  const [email, setEmail] = useState(
+    isCloudConnected ? "" : "pj@apexinfra.com"
+  );
+  const [password, setPassword] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [phone, setPhone] = useState("");
   const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+  const [loading, setLoading] = useState(false);
 
-  const handleSignIn = (e: React.FormEvent) => {
+  const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    const res = signIn(email);
+    setInfo("");
+    setLoading(true);
+    const res = await signIn(email, password);
+    setLoading(false);
     if (!res.ok) {
       setError(res.error ?? "Sign in failed");
       return;
@@ -28,18 +36,31 @@ export default function MobileLoginPage() {
     router.push("/m");
   };
 
-  const handleSignUp = (e: React.FormEvent) => {
+  const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    const res = signUpWithInvite({
+    setInfo("");
+    if (password.length < 6) {
+      setError("Password must be at least 6 characters.");
+      return;
+    }
+    setLoading(true);
+    const res = await signUpWithInvite({
       inviteCode,
       firstName,
       lastName,
       email,
       phone,
+      password,
     });
+    setLoading(false);
     if (!res.ok) {
       setError(res.error ?? "Sign up failed");
+      return;
+    }
+    if (res.needsVerification) {
+      setInfo("Account created! Verify your email, then sign in.");
+      setTab("signin");
       return;
     }
     router.push("/m");
@@ -79,6 +100,7 @@ export default function MobileLoginPage() {
               onClick={() => {
                 setTab("signup");
                 setEmail("");
+                setPassword("");
                 setError("");
               }}
               className={`py-1.5 rounded-[4px] text-xs font-bold ${
@@ -92,6 +114,11 @@ export default function MobileLoginPage() {
           {error && (
             <div className="p-2.5 rounded-[6px] bg-[#FFDAD6] border border-[#FCA5A5] text-xs font-bold text-[#93000A]">
               {error}
+            </div>
+          )}
+          {info && (
+            <div className="p-2.5 rounded-[6px] bg-[#DCFCE7] border border-[#BBF7D0] text-xs font-bold text-[#14532D]">
+              {info}
             </div>
           )}
 
@@ -115,17 +142,19 @@ export default function MobileLoginPage() {
                 </label>
                 <input
                   type="password"
-                  required
+                  required={isCloudConnected}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter password"
                   className="w-full px-3 py-2.5 rounded-[6px] border border-[#C4C5D7] text-sm"
                 />
               </div>
               <button
                 type="submit"
-                className="w-full py-2.5 rounded-[6px] bg-[#0037B0] text-white text-sm font-bold"
+                disabled={loading}
+                className="w-full py-2.5 rounded-[6px] bg-[#0037B0] disabled:opacity-60 text-white text-sm font-bold"
               >
-                Sign in
+                {loading ? "Verifying..." : "Sign in"}
               </button>
             </form>
           ) : (
@@ -176,11 +205,21 @@ export default function MobileLoginPage() {
                 onChange={(e) => setPhone(e.target.value)}
                 className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
               />
+              <input
+                type="password"
+                required
+                minLength={6}
+                placeholder="Create Password (min 6 chars)"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+              />
               <button
                 type="submit"
-                className="w-full py-2.5 rounded-[6px] bg-[#006A63] text-white text-sm font-bold"
+                disabled={loading}
+                className="w-full py-2.5 rounded-[6px] bg-[#006A63] disabled:opacity-60 text-white text-sm font-bold"
               >
-                Join Project
+                {loading ? "Creating account..." : "Join Project"}
               </button>
             </form>
           )}
@@ -191,30 +230,32 @@ export default function MobileLoginPage() {
           </div>
         </div>
 
-        {/* Quick Mobile Role Switcher */}
-        <div className="space-y-2">
-          <div className="text-[11px] font-bold uppercase text-[#747686]">
-            Quick Field Sign-In
+        {/* Quick Mobile Role Switcher — ONLY in Local Demo Mode */}
+        {!isCloudConnected && (
+          <div className="space-y-2">
+            <div className="text-[11px] font-bold uppercase text-[#747686]">
+              Quick Field Sign-In (Local Demo Only)
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {people
+                .filter((p) => p.status === "Active")
+                .slice(0, 5)
+                .map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      signInAsPerson(p.id);
+                      router.push("/m");
+                    }}
+                    className="px-2.5 py-1 rounded-[4px] border border-[#C4C5D7] bg-[#FFFFFF] text-[11px] font-bold"
+                  >
+                    {p.firstName} ({p.role.replace("_", " ")})
+                  </button>
+                ))}
+            </div>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {people
-              .filter((p) => p.status === "Active")
-              .slice(0, 5)
-              .map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => {
-                    signInAsPerson(p.id);
-                    router.push("/m");
-                  }}
-                  className="px-2.5 py-1 rounded-[4px] border border-[#C4C5D7] bg-[#FFFFFF] text-[11px] font-bold"
-                >
-                  {p.firstName} ({p.role.replace("_", " ")})
-                </button>
-              ))}
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );

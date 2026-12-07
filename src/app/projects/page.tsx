@@ -16,7 +16,7 @@ import { WebShell } from "@/components/WebShell";
 import { useApp } from "@/lib/store/AppContext";
 
 export default function ProjectsPage() {
-  const { projects, currentUser, createProject, deleteProject } = useApp();
+  const { projects, projectMembers, currentUser, createProject, deleteProject } = useApp();
   const [search, setSearch] = useState("");
   const [showCreate, setShowCreate] = useState(false);
 
@@ -31,12 +31,22 @@ export default function ProjectsPage() {
   const [startDate, setStartDate] = useState("2026-12-03");
   const [endDate, setEndDate] = useState("2028-03-31");
 
-  const filtered = projects.filter(
-    (p) =>
-      p.name.toLowerCase().includes(search.toLowerCase()) ||
-      p.code.toLowerCase().includes(search.toLowerCase()) ||
-      p.location.toLowerCase().includes(search.toLowerCase())
+  const allowedProjectIds = new Set(
+    projectMembers
+      .filter((m) => currentUser && m.personId === currentUser.id && m.active)
+      .map((m) => m.projectId)
   );
+
+  const filtered = projects
+    .filter((p) =>
+      currentUser?.role === "admin" ? true : allowedProjectIds.has(p.id)
+    )
+    .filter(
+      (p) =>
+        p.name.toLowerCase().includes(search.toLowerCase()) ||
+        p.code.toLowerCase().includes(search.toLowerCase()) ||
+        p.location.toLowerCase().includes(search.toLowerCase())
+    );
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();

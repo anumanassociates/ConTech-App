@@ -21,6 +21,13 @@ import {
   createAuditEvent,
   validateRevisionForSubmit,
 } from "../workflow";
+import { getSupabaseClient, isSupabaseConfigured } from "../supabase/client";
+import {
+  fetchAllAppDataFromSupabase,
+  insertAuditEventToSupabase,
+  syncRfiRecordToSupabase,
+  uploadAttachmentToStorage,
+} from "../supabase/repository";
 import {
   SEED_DELEGATIONS,
   SEED_INVITE_CODES,
@@ -47,9 +54,10 @@ interface AppState {
 }
 
 interface AppContextValue extends AppState {
+  isCloudConnected: boolean;
   currentUser: CompanyPerson | null;
   currentOrg: Organization | null;
-  signIn: (email: string) => { ok: boolean; error?: string };
+  signIn: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   signInAsPerson: (personId: string) => void;
   signUpWithInvite: (params: {
     inviteCode: string;
@@ -57,8 +65,9 @@ interface AppContextValue extends AppState {
     lastName: string;
     email: string;
     phone: string;
-  }) => { ok: boolean; error?: string };
-  signOut: () => void;
+    password: string;
+  }) => Promise<{ ok: boolean; error?: string; needsVerification?: boolean }>;
+  signOut: () => Promise<void>;
   createProject: (p: Omit<Project, "id" | "modules" | "slaConfig" | "pmName">) => Project;
   deleteProject: (projectId: string) => void;
   addPerson: (p: Omit<CompanyPerson, "id">) => void;
@@ -113,18 +122,53 @@ const AppContext = createContext<AppContextValue | null>(null);
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AppState>(initialState);
   const [hydrated, setHydrated] = useState(false);
+  const [isCloudConnected, setIsCloudConnected] = useState(false);
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as AppState;
-        setState(parsed);
+    let active = true;
+    async function init() {
+      const sb = getSupabaseClient();
+      if (isSupabaseConfigured() && sb) {
+        const [cloudData, sessionRes] = await Promise.all([
+          fetchAllAppDataFromSupabase(),
+          sb.auth.getSession(),
+        ]);
+        if (active && cloudData) {
+          const authUser = sessionRes.data.session?.user;
+          let matchedPersonId: string | null = null;
+          if (authUser) {
+            const matched = cloudData.people.find(
+              (p) =>
+                p.status === "Active" &&
+                p.email.toLowerCase() === (authUser.email ?? "").toLowerCase()
+            );
+            matchedPersonId = matched?.id ?? null;
+          }
+          setState((prev) => ({
+            ...prev,
+            ...(cloudData.orgs.length > 0 ? cloudData : {}),
+            currentUserId: matchedPersonId,
+          }));
+          setIsCloudConnected(true);
+          setHydrated(true);
+          return;
+        }
       }
-    } catch {
-      // ignore storage errors
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw && active) {
+          const parsed = JSON.parse(raw) as AppState;
+          setState(parsed);
+        }
+      } catch {
+        // ignore storage errors
+      }
+      if (active) setHydrated(true);
     }
-    setHydrated(true);
+    init();
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -142,12 +186,83 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     ? state.orgs.find((o) => o.id === currentUser.orgId) ?? null
     : null;
 
-  const signIn = (email: string) => {
+  const signIn: AppContextValue["signIn"] = async (email, password) => {
+    const cleanEmail = email.trim().toLowerCase();
+    const sb = getSupabaseClient();
+
+    if (isSupabaseConfigured() && sb) {
+      const { data, error } = await sb.auth.signInWithPassword({
+        email: cleanEmail,
+        password,
+      });
+      if (error || !data.user) {
+        return {
+          ok: false,
+          error: error?.message ?? "Invalid email or password.",
+        };
+      }
+      // Refresh latest people & project_members from Supabase
+      const fresh = await fetchAllAppDataFromSupabase();
+      const peopleList = fresh?.people ?? state.people;
+      const membersList = fresh?.projectMembers ?? state.projectMembers;
+
+      const found = peopleList.find(
+        (p) => p.email.toLowerCase() === cleanEmail
+      );
+      if (!found) {
+        await sb.auth.signOut();
+        return {
+          ok: false,
+          error: "Your email is not registered in Company People. Contact your Admin.",
+        };
+      }
+      if (found.status !== "Active") {
+        await sb.auth.signOut();
+        return {
+          ok: false,
+          error: "Your account is In-Active. Contact your organization Admin.",
+        };
+      }
+      const hasProject =
+        found.role === "admin" ||
+        membersList.some((m) => m.personId === found.id && m.active);
+      if (!hasProject) {
+        await sb.auth.signOut();
+        return {
+          ok: false,
+          error: "You are not assigned to any active project yet. Contact your Project Admin.",
+        };
+      }
+
+      // Link auth_user_id if not yet linked
+      void sb
+        .from("company_people")
+        .update({ auth_user_id: data.user.id })
+        .eq("id", found.id);
+
+      setState((s) => ({
+        ...s,
+        ...(fresh ?? {}),
+        currentUserId: found.id,
+      }));
+      return { ok: true };
+    }
+
+    // Local demo mode fallback
     const found = state.people.find(
-      (p) => p.email.toLowerCase() === email.trim().toLowerCase() && p.status === "Active"
+      (p) => p.email.toLowerCase() === cleanEmail && p.status === "Active"
     );
     if (!found) {
       return { ok: false, error: "No active account found for this email." };
+    }
+    const hasProject =
+      found.role === "admin" ||
+      state.projectMembers.some((m) => m.personId === found.id && m.active);
+    if (!hasProject) {
+      return {
+        ok: false,
+        error: "You are not assigned to any active project yet.",
+      };
     }
     setState((s) => ({ ...s, currentUserId: found.id }));
     return { ok: true };
@@ -157,13 +272,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setState((s) => ({ ...s, currentUserId: personId }));
   };
 
-  const signUpWithInvite: AppContextValue["signUpWithInvite"] = ({
+  const signUpWithInvite: AppContextValue["signUpWithInvite"] = async ({
     inviteCode,
     firstName,
     lastName,
     email,
     phone,
+    password,
   }) => {
+    const cleanEmail = email.trim().toLowerCase();
     const codeObj = state.inviteCodes.find(
       (c) =>
         c.code.toUpperCase() === inviteCode.trim().toUpperCase() &&
@@ -173,6 +290,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!codeObj) {
       return { ok: false, error: "Invalid, expired, or already-used invite code." };
     }
+
+    const sb = getSupabaseClient();
+    let authUserId: string | undefined;
+    let needsVerification = false;
+
+    if (isSupabaseConfigured() && sb) {
+      const { data, error } = await sb.auth.signUp({
+        email: cleanEmail,
+        password,
+        options: {
+          data: {
+            first_name: firstName.trim(),
+            last_name: lastName.trim(),
+          },
+        },
+      });
+      if (error) {
+        return { ok: false, error: error.message };
+      }
+      authUserId = data.user?.id;
+      needsVerification = !data.session;
+    }
+
     const newId = `usr-${Date.now()}`;
     const newPerson: CompanyPerson = {
       id: newId,
@@ -180,7 +320,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       employeeId: `EXT-${String(state.people.length + 1).padStart(2, "0")}`,
       firstName: firstName.trim(),
       lastName: lastName.trim(),
-      email: email.trim(),
+      email: cleanEmail,
       phone: phone.trim(),
       designation: codeObj.role === "contractor_engineer" ? "Engineer" : "QC Inspector",
       department: codeObj.role === "contractor_engineer" ? "Contractor" : "QC",
@@ -196,19 +336,54 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       discipline: codeObj.discipline,
       active: true,
     };
+
+    if (sb) {
+      await sb.from("company_people").insert({
+        id: newPerson.id,
+        auth_user_id: authUserId ?? null,
+        org_id: newPerson.orgId,
+        employee_id: newPerson.employeeId,
+        first_name: newPerson.firstName,
+        last_name: newPerson.lastName,
+        phone: newPerson.phone,
+        email: newPerson.email,
+        designation: newPerson.designation,
+        department: newPerson.department,
+        role: newPerson.role,
+        discipline: newPerson.discipline ?? null,
+        status: newPerson.status,
+      });
+      await sb.from("project_members").insert({
+        id: newMember.id,
+        project_id: newMember.projectId,
+        person_id: newMember.personId,
+        role: newMember.role,
+        discipline: newMember.discipline ?? null,
+        active: true,
+      });
+      await sb
+        .from("invite_codes")
+        .update({ used_by_email: cleanEmail })
+        .eq("id", codeObj.id);
+    }
+
     setState((s) => ({
       ...s,
       people: [...s.people, newPerson],
       projectMembers: [...s.projectMembers, newMember],
       inviteCodes: s.inviteCodes.map((c) =>
-        c.id === codeObj.id ? { ...c, usedByEmail: email.trim() } : c
+        c.id === codeObj.id ? { ...c, usedByEmail: cleanEmail } : c
       ),
-      currentUserId: newId,
+      currentUserId: needsVerification ? null : newId,
     }));
-    return { ok: true };
+    return { ok: true, needsVerification };
   };
 
-  const signOut = () => setState((s) => ({ ...s, currentUserId: null }));
+  const signOut: AppContextValue["signOut"] = async () => {
+    const sb = getSupabaseClient();
+    if (sb) await sb.auth.signOut();
+    setState((s) => ({ ...s, currentUserId: null }));
+  };
 
   const createProject: AppContextValue["createProject"] = (p) => {
     const proj: Project = {
@@ -224,6 +399,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       },
     };
     setState((s) => ({ ...s, projects: [proj, ...s.projects] }));
+    const sb = getSupabaseClient();
+    if (sb) {
+      void sb.from("projects").insert({
+        id: proj.id,
+        code: proj.code,
+        name: proj.name,
+        client_name: proj.clientName,
+        location: proj.location,
+        currency: proj.currency,
+        schedule_type: proj.scheduleType,
+        start_date: proj.startDate,
+        end_date: proj.endDate,
+        pm_name: proj.pmName,
+        modules: proj.modules,
+        sla_config: proj.slaConfig,
+      });
+    }
     return proj;
   };
 
@@ -232,35 +424,68 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ...s,
       projects: s.projects.filter((p) => p.id !== projectId),
     }));
+    const sb = getSupabaseClient();
+    if (sb) void sb.from("projects").delete().eq("id", projectId);
   };
 
   const addPerson: AppContextValue["addPerson"] = (p) => {
     const person: CompanyPerson = { ...p, id: `usr-${Date.now()}` };
     setState((s) => ({ ...s, people: [...s.people, person] }));
+    const sb = getSupabaseClient();
+    if (sb) {
+      void sb.from("company_people").insert({
+        id: person.id,
+        org_id: person.orgId,
+        employee_id: person.employeeId,
+        first_name: person.firstName,
+        last_name: person.lastName,
+        phone: person.phone,
+        email: person.email,
+        designation: person.designation,
+        department: person.department,
+        role: person.role,
+        discipline: person.discipline ?? null,
+        status: person.status,
+      });
+    }
   };
 
   const togglePersonStatus: AppContextValue["togglePersonStatus"] = (personId) => {
     if (currentUser?.role !== "admin") return;
+    const target = state.people.find((p) => p.id === personId);
+    const nextStatus = target?.status === "Active" ? "In-Active" : "Active";
     setState((s) => ({
       ...s,
       people: s.people.map((p) =>
         p.id === personId
-          ? { ...p, status: p.status === "Active" ? "In-Active" : "Active" }
+          ? { ...p, status: nextStatus }
           : p
       ),
     }));
+    const sb = getSupabaseClient();
+    if (sb) {
+      void sb.from("company_people").update({ status: nextStatus }).eq("id", personId);
+    }
   };
 
   const toggleProjectMember = (projectId: string, personId: string) => {
+    const sb = getSupabaseClient();
     setState((s) => {
       const existing = s.projectMembers.find(
         (m) => m.projectId === projectId && m.personId === personId
       );
       if (existing) {
+        const nextActive = !existing.active;
+        if (sb) {
+          void sb
+            .from("project_members")
+            .update({ active: nextActive })
+            .eq("id", existing.id);
+        }
         return {
           ...s,
           projectMembers: s.projectMembers.map((m) =>
-            m.id === existing.id ? { ...m, active: !m.active } : m
+            m.id === existing.id ? { ...m, active: nextActive } : m
           ),
         };
       }
@@ -273,6 +498,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         discipline: person?.discipline,
         active: true,
       };
+      if (sb) {
+        void sb.from("project_members").insert({
+          id: newM.id,
+          project_id: newM.projectId,
+          person_id: newM.personId,
+          role: newM.role,
+          discipline: newM.discipline ?? null,
+          active: true,
+        });
+      }
       return { ...s, projectMembers: [...s.projectMembers, newM] };
     });
   };
@@ -280,6 +515,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const addWbsNode: AppContextValue["addWbsNode"] = (node) => {
     const newNode: WbsNode = { ...node, id: `wbs-${Date.now()}` };
     setState((s) => ({ ...s, wbsNodes: [...s.wbsNodes, newNode] }));
+    const sb = getSupabaseClient();
+    if (sb) {
+      void sb.from("wbs_nodes").insert({
+        id: newNode.id,
+        project_id: newNode.projectId,
+        parent_id: newNode.parentId,
+        level_type: newNode.levelType,
+        name: newNode.name,
+      });
+    }
   };
 
   const createInviteCode: AppContextValue["createInviteCode"] = (params) => {
@@ -298,6 +543,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       expiresAt: new Date(Date.now() + 30 * 86400 * 1000).toISOString(),
     };
     setState((s) => ({ ...s, inviteCodes: [inv, ...s.inviteCodes] }));
+    const sb = getSupabaseClient();
+    if (sb) {
+      void sb.from("invite_codes").insert({
+        id: inv.id,
+        code: inv.code,
+        project_id: inv.projectId,
+        org_id: inv.orgId,
+        role: inv.role,
+        discipline: inv.discipline ?? null,
+        created_at: inv.createdAt,
+        expires_at: inv.expiresAt,
+      });
+    }
     return inv;
   };
 
@@ -389,6 +647,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       };
       setState((s) => ({ ...s, rfis: [savedRfi, ...s.rfis] }));
     }
+
+    if (isSupabaseConfigured()) {
+      void (async () => {
+        const uploaded = await Promise.all(
+          candidateRev.attachments.map((att) => uploadAttachmentToStorage(targetId, att))
+        );
+        const syncedRfi: RfiRecord = {
+          ...savedRfi,
+          revisions: savedRfi.revisions.map((r) =>
+            r.revisionNo === revNo ? { ...r, attachments: uploaded } : r
+          ),
+        };
+        await syncRfiRecordToSupabase(syncedRfi);
+        await insertAuditEventToSupabase(evt);
+      })();
+    }
+
     return { ok: true, rfi: savedRfi };
   };
 
@@ -414,7 +689,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           reason,
           details: `${isReassign ? "Reassigned" : "Assigned"} to ${inspectorName}`,
         });
-        return {
+        const updated: RfiRecord = {
           ...rfi,
           status: "Assigned",
           assignedToPersonId: inspector.id,
@@ -431,6 +706,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ),
           auditLog: [...rfi.auditLog, evt],
         };
+        if (isSupabaseConfigured()) {
+          void syncRfiRecordToSupabase(updated);
+          void insertAuditEventToSupabase(evt);
+        }
+        return updated;
       }),
     }));
   };
@@ -535,7 +815,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           });
         }
 
-        return {
+        const updated: RfiRecord = {
           ...rfi,
           status: nextStatus,
           currentRevision: nextRevNo,
@@ -543,6 +823,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           revisions,
           auditLog: [...rfi.auditLog, evt],
         };
+        if (isSupabaseConfigured()) {
+          void (async () => {
+            const uploadedQc = await Promise.all(
+              qcAttachments.map((att) => uploadAttachmentToStorage(rfi.id, att))
+            );
+            const finalRfi: RfiRecord = {
+              ...updated,
+              revisions: updated.revisions.map((rev) =>
+                rev.revisionNo === rfi.currentRevision
+                  ? { ...rev, qcAttachments: uploadedQc }
+                  : rev
+              ),
+            };
+            await syncRfiRecordToSupabase(finalRfi);
+            await insertAuditEventToSupabase(evt);
+          })();
+        }
+        return updated;
       }),
     }));
     return { ok: true };
@@ -666,6 +964,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     <AppContext.Provider
       value={{
         ...state,
+        isCloudConnected,
         currentUser,
         currentOrg,
         signIn,

@@ -7,22 +7,30 @@ import { useApp } from "@/lib/store/AppContext";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { signIn, signUpWithInvite, people, signInAsPerson } = useApp();
+  const { isCloudConnected, signIn, signUpWithInvite, people, signInAsPerson } =
+    useApp();
   const [mode, setMode] = useState<"signin" | "invite">("signin");
-  const [email, setEmail] = useState("siddharth@anuman-app.com");
-  const [password, setPassword] = useState("••••••••••••");
+  const [email, setEmail] = useState(
+    isCloudConnected ? "" : "siddharth@anuman-app.com"
+  );
+  const [password, setPassword] = useState("");
   const [showPwd, setShowPwd] = useState(false);
 
-  const [inviteCode, setInviteCode] = useState("APEX-RES-2026");
+  const [inviteCode, setInviteCode] = useState("");
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [phone, setPhone] = useState("");
   const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+  const [loading, setLoading] = useState(false);
 
-  const handleSignIn = (e: React.FormEvent) => {
+  const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    const res = signIn(email);
+    setInfo("");
+    setLoading(true);
+    const res = await signIn(email, password);
+    setLoading(false);
     if (!res.ok) {
       setError(res.error ?? "Sign in failed");
       return;
@@ -30,18 +38,33 @@ export default function LoginPage() {
     router.push("/projects");
   };
 
-  const handleInviteSignUp = (e: React.FormEvent) => {
+  const handleInviteSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    const res = signUpWithInvite({
+    setInfo("");
+    if (password.length < 6) {
+      setError("Password must be at least 6 characters.");
+      return;
+    }
+    setLoading(true);
+    const res = await signUpWithInvite({
       inviteCode,
       firstName,
       lastName,
       email,
       phone,
+      password,
     });
+    setLoading(false);
     if (!res.ok) {
       setError(res.error ?? "Invite sign up failed");
+      return;
+    }
+    if (res.needsVerification) {
+      setInfo(
+        "Account created! Please check your email to verify your address, then sign in."
+      );
+      setMode("signin");
       return;
     }
     router.push("/projects");
@@ -50,18 +73,29 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen bg-[#F7F9FB] flex flex-col items-center justify-center p-4">
       <div className="w-full max-w-md bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-7 space-y-6">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-[6px] bg-[#0037B0] text-white flex items-center justify-center">
-            <CheckSquare className="w-5 h-5" />
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-[6px] bg-[#0037B0] text-white flex items-center justify-center">
+              <CheckSquare className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="font-headline font-bold text-xl text-[#191C1E]">
+                Anuman App
+              </h1>
+              <p className="text-xs text-[#434655]">
+                Construction Quality &amp; RFI Management
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="font-headline font-bold text-xl text-[#191C1E]">
-              Anuman App
-            </h1>
-            <p className="text-xs text-[#434655]">
-              Construction Quality &amp; RFI Management
-            </p>
-          </div>
+          <span
+            className={`px-2 py-0.5 rounded-[4px] text-[10px] font-bold border ${
+              isCloudConnected
+                ? "bg-[#DCFCE7] text-[#14532D] border-[#BBF7D0]"
+                : "bg-[#F2F4F6] text-[#434655] border-[#C4C5D7]"
+            }`}
+          >
+            {isCloudConnected ? "Live Auth" : "Local Demo"}
+          </span>
         </div>
 
         <div className="flex border-b border-[#ECEEF0]">
@@ -84,6 +118,7 @@ export default function LoginPage() {
             onClick={() => {
               setMode("invite");
               setEmail("");
+              setPassword("");
               setError("");
             }}
             className={`flex-1 pb-2.5 text-sm font-bold border-b-2 transition-colors ${
@@ -101,11 +136,16 @@ export default function LoginPage() {
             {error}
           </div>
         )}
+        {info && (
+          <div className="p-3 rounded-[6px] bg-[#DCFCE7] border border-[#BBF7D0] text-xs font-bold text-[#14532D]">
+            {info}
+          </div>
+        )}
 
         {mode === "signin" ? (
           <form onSubmit={handleSignIn} className="space-y-4">
             <p className="text-xs text-[#434655]">
-              Use your contractor, QC team, PM, or admin account.
+              Sign in with your verified project email and password.
             </p>
             <div>
               <label className="block text-xs font-bold text-[#191C1E] mb-1">
@@ -121,18 +161,16 @@ export default function LoginPage() {
               />
             </div>
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-bold text-[#191C1E]">Password</label>
-                <span className="text-xs font-bold text-[#0037B0] cursor-pointer">
-                  Forgot password?
-                </span>
-              </div>
+              <label className="block text-xs font-bold text-[#191C1E] mb-1">
+                Password
+              </label>
               <div className="relative">
                 <input
                   type={showPwd ? "text" : "password"}
-                  required
+                  required={isCloudConnected}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter password"
                   className="w-full pr-10 pl-3 py-2.5 rounded-[6px] border border-[#C4C5D7] bg-[#FFFFFF] text-sm focus:outline-none focus:border-[#0037B0]"
                 />
                 <button
@@ -146,14 +184,15 @@ export default function LoginPage() {
             </div>
             <button
               type="submit"
-              className="w-full py-2.5 rounded-[6px] bg-[#0037B0] hover:bg-[#1D4ED8] text-white text-sm font-bold transition-colors"
+              disabled={loading}
+              className="w-full py-2.5 rounded-[6px] bg-[#0037B0] hover:bg-[#1D4ED8] disabled:opacity-60 text-white text-sm font-bold transition-colors"
             >
-              Sign in
+              {loading ? "Verifying..." : "Sign in"}
             </button>
             <p className="text-center text-xs text-[#434655]">
               New site engineer or inspector?{" "}
               <span className="font-bold text-[#191C1E]">
-                Contact your project admin for an invite code
+                Use your Project Admin&apos;s Invite Code
               </span>
             </p>
           </form>
@@ -227,39 +266,56 @@ export default function LoginPage() {
                 className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
               />
             </div>
+            <div>
+              <label className="block text-xs font-bold text-[#191C1E] mb-1">
+                Create Password (min 6 chars)
+              </label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Set your login password"
+                className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+              />
+            </div>
             <button
               type="submit"
-              className="w-full py-2.5 rounded-[6px] bg-[#006A63] hover:bg-[#005750] text-white text-sm font-bold"
+              disabled={loading}
+              className="w-full py-2.5 rounded-[6px] bg-[#006A63] hover:bg-[#005750] disabled:opacity-60 text-white text-sm font-bold"
             >
-              Verify Invite Code &amp; Join
+              {loading ? "Creating account..." : "Verify Invite Code & Join"}
             </button>
           </form>
         )}
 
-        {/* Quick Demo Role Switcher */}
-        <div className="pt-4 border-t border-[#ECEEF0]">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-[#747686] mb-2">
-            Quick Role Sign-in (Demo)
+        {/* Quick Demo Role Switcher — ONLY shown in Local Demo Mode */}
+        {!isCloudConnected && (
+          <div className="pt-4 border-t border-[#ECEEF0]">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#747686] mb-2">
+              Quick Role Sign-in (Local Demo Only)
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {people
+                .filter((p) => p.status === "Active")
+                .slice(0, 5)
+                .map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => {
+                      signInAsPerson(p.id);
+                      router.push("/projects");
+                    }}
+                    className="px-2.5 py-1 rounded-[4px] border border-[#C4C5D7] bg-[#F2F4F6] hover:bg-[#E0E1F4] text-[11px] font-bold text-[#191C1E]"
+                  >
+                    {p.firstName} ({p.role.replace("_", " ")})
+                  </button>
+                ))}
+            </div>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {people
-              .filter((p) => p.status === "Active")
-              .slice(0, 5)
-              .map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => {
-                    signInAsPerson(p.id);
-                    router.push("/projects");
-                  }}
-                  className="px-2.5 py-1 rounded-[4px] border border-[#C4C5D7] bg-[#F2F4F6] hover:bg-[#E0E1F4] text-[11px] font-bold text-[#191C1E]"
-                >
-                  {p.firstName} ({p.role.replace("_", " ")})
-                </button>
-              ))}
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );

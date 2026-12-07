@@ -29,6 +29,7 @@ export function WebShell({
   const pathname = usePathname();
   const router = useRouter();
   const {
+    isCloudConnected,
     currentUser,
     currentOrg,
     people,
@@ -130,6 +131,20 @@ export function WebShell({
         </div>
 
         <div className="flex items-center gap-3">
+          <span
+            className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] text-[11px] font-bold border ${
+              isCloudConnected
+                ? "bg-[#DCFCE7] text-[#14532D] border-[#BBF7D0]"
+                : "bg-[#F2F4F6] text-[#434655] border-[#C4C5D7]"
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                isCloudConnected ? "bg-[#15803D]" : "bg-[#747686]"
+              }`}
+            />
+            {isCloudConnected ? "Supabase Live" : "Local Mode"}
+          </span>
           <Link
             href="/m"
             title="Switch to Mobile Field UI"
@@ -221,43 +236,47 @@ export function WebShell({
 
             {showSwitcher && (
               <div className="absolute right-0 mt-2 w-72 bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-2 z-50">
-                <div className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-[#747686]">
-                  Switch Active User (Role Test)
-                </div>
-                <div className="max-h-64 overflow-y-auto divide-y divide-[#ECEEF0]">
-                  {people
-                    .filter((p) => p.status === "Active")
-                    .map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => {
-                          signInAsPerson(p.id);
-                          setShowSwitcher(false);
-                        }}
-                        className={`w-full text-left px-2.5 py-2 rounded-[6px] text-xs hover:bg-[#F2F4F6] flex items-center justify-between ${
-                          currentUser?.id === p.id ? "bg-[#E0E1F4] font-bold" : ""
-                        }`}
-                      >
-                        <div>
-                          <div className="text-[#191C1E]">
-                            {p.firstName} {p.lastName}
-                          </div>
-                          <div className="text-[11px] text-[#434655]">
-                            {p.designation} · {p.role}
-                          </div>
-                        </div>
-                        {currentUser?.id === p.id && (
-                          <span className="text-[10px] text-[#0037B0]">Active</span>
-                        )}
-                      </button>
-                    ))}
-                </div>
-                <div className="border-t border-[#ECEEF0] mt-1 pt-1">
+                {!isCloudConnected && (
+                  <>
+                    <div className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-[#747686]">
+                      Switch Active User (Local Demo)
+                    </div>
+                    <div className="max-h-64 overflow-y-auto divide-y divide-[#ECEEF0]">
+                      {people
+                        .filter((p) => p.status === "Active")
+                        .map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => {
+                              signInAsPerson(p.id);
+                              setShowSwitcher(false);
+                            }}
+                            className={`w-full text-left px-2.5 py-2 rounded-[6px] text-xs hover:bg-[#F2F4F6] flex items-center justify-between ${
+                              currentUser?.id === p.id ? "bg-[#E0E1F4] font-bold" : ""
+                            }`}
+                          >
+                            <div>
+                              <div className="text-[#191C1E]">
+                                {p.firstName} {p.lastName}
+                              </div>
+                              <div className="text-[11px] text-[#434655]">
+                                {p.designation} · {p.role}
+                              </div>
+                            </div>
+                            {currentUser?.id === p.id && (
+                              <span className="text-[10px] text-[#0037B0]">Active</span>
+                            )}
+                          </button>
+                        ))}
+                    </div>
+                  </>
+                )}
+                <div className={!isCloudConnected ? "border-t border-[#ECEEF0] mt-1 pt-1" : ""}>
                   <button
                     type="button"
-                    onClick={() => {
-                      signOut();
+                    onClick={async () => {
+                      await signOut();
                       setShowSwitcher(false);
                       router.push("/login");
                     }}

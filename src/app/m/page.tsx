@@ -16,12 +16,20 @@ import { useApp } from "@/lib/store/AppContext";
 import { computeRfiSla } from "@/lib/sla";
 
 export default function MobileProjectHubPage() {
-  const { projects, rfis, currentUser, currentOrg } = useApp();
+  const { projects, projectMembers, rfis, currentUser, currentOrg } = useApp();
+  const allowedProjects = projects.filter(
+    (p) =>
+      currentUser?.role === "admin" ||
+      projectMembers.some(
+        (m) => m.projectId === p.id && m.personId === currentUser?.id && m.active
+      )
+  );
   const [selectedProjectId, setSelectedProjectId] = useState(
-    projects[0]?.id ?? "prj-res"
+    allowedProjects[0]?.id ?? projects[0]?.id ?? "prj-res"
   );
 
-  const project = projects.find((p) => p.id === selectedProjectId) ?? projects[0];
+  const project =
+    allowedProjects.find((p) => p.id === selectedProjectId) ?? allowedProjects[0];
   const projectRfis = rfis.filter((r) => r.projectId === project?.id);
 
   const unassignedCount = projectRfis.filter((r) => r.status === "Submitted").length;
@@ -55,7 +63,7 @@ export default function MobileProjectHubPage() {
             onChange={(e) => setSelectedProjectId(e.target.value)}
             className="w-full py-2 px-2.5 rounded-[6px] border border-[#C4C5D7] bg-[#F2F4F6] font-headline font-bold text-sm text-[#191C1E]"
           >
-            {projects.map((p) => (
+            {allowedProjects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name} ({p.code})
               </option>
