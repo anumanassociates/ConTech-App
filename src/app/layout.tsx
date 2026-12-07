@@ -1,25 +1,6 @@
 import type { Metadata } from "next";
-import { Manrope, Lato, Red_Hat_Mono } from "next/font/google";
 import "./globals.css";
 import { AppProvider } from "@/lib/store/AppContext";
-
-const manrope = Manrope({
-  subsets: ["latin"],
-  variable: "--font-manrope",
-  weight: ["600", "700"],
-});
-
-const lato = Lato({
-  subsets: ["latin"],
-  variable: "--font-lato",
-  weight: ["400", "700"],
-});
-
-const redHatMono = Red_Hat_Mono({
-  subsets: ["latin"],
-  variable: "--font-red-hat-mono",
-  weight: ["500", "600"],
-});
 
 export const metadata: Metadata = {
   title: "Anuman App — SiteCheck RFI",
@@ -32,7 +13,15 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${manrope.variable} ${lato.variable} ${redHatMono.variable}`}>
+    <html lang="en">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700&family=Manrope:wght@600;700&family=Red+Hat+Mono:wght@500;600&display=swap"
+          rel="stylesheet"
+        />
+      </head>
       <body className="antialiased min-h-screen bg-[#F7F9FB] text-[#191C1E]">
         <AppProvider>{children}</AppProvider>
       </body>

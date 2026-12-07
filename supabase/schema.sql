@@ -246,6 +246,7 @@ returns public.company_people
 language sql
 stable
 security definer
+set search_path = public
 as $$
   select * from public.company_people
   where auth_user_id = auth.uid() and status = 'Active'
@@ -280,11 +281,32 @@ create policy "auth_update_projects" on public.projects
 create policy "auth_read_members" on public.project_members
   for select to authenticated using (true);
 
+create policy "auth_manage_members" on public.project_members
+  for all to authenticated using (true) with check (true);
+
 create policy "auth_read_wbs" on public.wbs_nodes
   for select to authenticated using (true);
 
+create policy "auth_manage_wbs" on public.wbs_nodes
+  for all to authenticated using (true) with check (true);
+
 create policy "auth_read_templates" on public.checklist_templates
   for select to authenticated using (true);
+
+create policy "auth_manage_templates" on public.checklist_templates
+  for all to authenticated using (true) with check (true);
+
+create policy "invite_verify_read" on public.invite_codes
+  for select to anon, authenticated using (true);
+
+create policy "invite_manage_auth" on public.invite_codes
+  for all to authenticated using (true) with check (true);
+
+create policy "invite_mark_used_anon" on public.invite_codes
+  for update to anon, authenticated using (used_by_email is null) with check (true);
+
+create policy "auth_manage_delegations" on public.delegations
+  for all to authenticated using (true) with check (true);
 
 -- RFIs: Strict Contractor Isolation + QC/Admin/PM visibility
 create policy "rfi_select_policy" on public.rfis
@@ -351,6 +373,11 @@ on conflict (id) do nothing;
 
 create policy "rfi_photos_upload" on storage.objects
   for insert to authenticated
+  with check (bucket_id = 'rfi-photos');
+
+create policy "rfi_photos_update" on storage.objects
+  for update to authenticated
+  using (bucket_id = 'rfi-photos')
   with check (bucket_id = 'rfi-photos');
 
 create policy "rfi_photos_read" on storage.objects
