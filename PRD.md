@@ -1,13 +1,11 @@
-# PRD: Anuman App — 14-Module Civil Construction Suite & SiteCheck RFI
+# PRD: SiteCheck RFI (Anuman App) — Request for Inspection Management
 
-**Date:** 7 Dec 2026 · **Owner:** @Siddharth · **Contributors:** Prathmesh · **Status:** v2.2 Build Alignment (14-Module Enterprise Suite + 5 Project Types + Sync/Async WBS)  
-**Version:** 2.2 (Expanded from SiteCheck RFI v2.1 to full 14-Module PMC/Contractor/Client Suite)  
+**Date:** 7 Dec 2026 · **Owner:** @Siddharth · **Contributors:** Prathmesh · **Status:** v1.1 Build Alignment (Live Supabase + Sync/Async WBS)  
+**Version:** 2.1 (Added Synchronous & Asynchronous/Asymmetric WBS Requirements — Entry from Prathmesh)  
 **References:**
 - Original MVP PRD (1 Dec / revised 3 Dec 2026)
-- [BRD.md](file:///c:/00_Storage/Contech%20App/ConTech-App/BRD.md)
 - [ARCHITECTURE.md](file:///c:/00_Storage/Contech%20App/ConTech-App/ARCHITECTURE.md)
-- [schema.sql](file:///c:/00_Storage/Contech%20App/ConTech-App/supabase/schema.sql)
-- [003_14_modules_suite.sql](file:///c:/00_Storage/Contech%20App/ConTech-App/supabase/migrations/003_14_modules_suite.sql)
+- [supabase/schema.sql](file:///c:/00_Storage/Contech%20App/ConTech-App/supabase/schema.sql)
 
 ---
 
@@ -205,44 +203,14 @@ Every audit event logs: `actorId`, `actorName`, `actorRole`, `actorCompany`, `se
 
 - **Frontend:** Next.js 15 (App Router, TypeScript), React 19, Tailwind CSS v4, `lucide-react`.
 - **Backend & Database:** Supabase (PostgreSQL with RLS, Supabase Auth, Admin API route `/api/admin/invite-user` for email invites and initial-password provisioning).
-- **Schema (`supabase/schema.sql` & `supabase/migrations/003_14_modules_suite.sql`):** Core identity/WBS/RFI tables (`organizations`, `company_people`, `projects`, `project_members`, `wbs_nodes`, `checklist_templates`, `invite_codes`, `rfis`, `rfi_revisions`, `rfi_audit_events`) plus `project_items` and Modules 2–13 operational tables (`site_photos`, `project_documents`, `safety_records`, `contracts_boq`, `quality_checks`, `ipc_bills`, `dpr_entries`, `mpr_reports`, `hindrances`, `manpower_logs`, `schedule_activities`, `mom_meetings`, `project_role_delegations`).
+- **Schema (`supabase/schema.sql`):** `organizations`, `company_people`, `projects`, `project_members`, `wbs_nodes`, `checklist_templates`, `invite_codes`, `rfis`, `rfi_revisions`, `rfi_audit_events`.
 
 ---
 
-## 11. Full 14-Module & 5-Project-Type Expansion (v2.2)
+## 11. Phase 2 Roadmap (Next Enhancements)
 
-### 11.1 Project Types & Master Catalogs
-Every project declares a `projectType` (`industrial` | `water` | `metro` | `infrastructure` | `commercial`) at creation/setup and stores both **199 Common Key Points** (typed fields/columns) and **63–69 Sector-Specific Key Points** per project type (`extra_data jsonb`, 535 fields total via `src/lib/modules/fieldCatalog.ts`):
-- `industrial`: 63 extra fields (`67` Master Items & Sub-Items) — plants, factories, PEB sheds & industrial utilities
-- `water`: 68 extra fields (`52` Master Items & Sub-Items) — STP, WTP, pipelines, reservoirs & pump stations
-- `metro`: 69 extra fields (`57` Master Items & Sub-Items) — viaduct, stations, tunnelling & systems
-- `infrastructure`: 68 extra fields (`167` Master Items & Sub-Items) — highways, bridges, flyovers & retaining walls
-- `commercial`: 68 extra fields (`43` Master Items & Sub-Items) — towers, malls, IT parks & hotels
-
-Master catalog browsing lives at `/engine/items`, and projects can one-click seed WBS nodes directly from their project type's clean-formatted **386 Items & Sub-Items** (`src/lib/modules/itemsCatalog.ts`).
-
-### 11.2 14 Software Modules & Routes
-1. **Module 1 — RFI's (`/projects/[id]/quality/rfi`, `/m/raise`, `/m/rfis`):** Extended with `rfiType` (`Inspection | Material approval | Technical query | Drawing clarification | Change`), `costOrTimeImpact`, `linkedHindranceId`, `linkedItemId`, and `extraData` jsonb without breaking existing RFI records.
-2. **Module 2 — Site Photographs (`/projects/[id]/photos`, `/m/field?module=photos`):** Geotagged `Before / During / After` visual progress, safety, hindrance & material test photos linked to WBS paths and RFIs.
-3. **Module 3 — Document Management (`/projects/[id]/documents`):** Drawing/ITP/method-statement control with revision status (`For approval | Approved for construction | As-built | Superseded`), review codes (`A–D`), and stakeholder access permissions (`PMC only | Contractor | Client`).
-4. **Module 4 — Safety Checks (`/projects/[id]/safety`, `/m/field?module=safety`):** HSE checklists, PTW numbers, toolbox talks (TBT), LTI/first-aid/safe man-hours tracking, and open-to-closed corrective action workflow.
-5. **Module 5 — Contracts & BOQ (`/projects/[id]/contracts`):** Contract register (`agreementDate`, `dlpMonths`, `retentionPct`, PBG/LD/EOT metadata) and BOQ line items (`contractQty`, `revisedQty`, `rate`, auto-computed `amount`, variation orders).
-6. **Module 6 — Quality Checks (`/projects/[id]/quality/checks`):** Concrete cubes, rebar/weld/hydrotest/aggregate lab & field logs, ITP stages (`Hold | Witness | Review`), NCR numbers, root cause, and closure tracking.
-7. **Module 7 — IPC Bills (`/projects/[id]/ipc`):** Running/Final/Advance/Escalation/Extra-item billing linked to BOQ items with automated `cumulativeQty`, `netPayableAmount`, `cumulativeBilledPct`, and multi-step `Draft -> Submitted -> Certified -> Client Approved -> Paid` approval flow (including Client approval permissions).
-8. **Module 8 — Daily Progress Report (`/projects/[id]/dpr`, `/m/field?module=dpr`):** Weather, work-hours lost, planned vs executed quantity, manpower/equipment/material logs, and PMC verification.
-9. **Module 9 — Monthly Progress Report (`/projects/[id]/mpr`):** One-click `Auto-Compile from Project Data` aggregating DPR, Quality, Safety, Hindrances, IPC, Schedule, Manpower, and RFIs for any reporting month (`YYYY-MM`).
-10. **Module 10 — Hindrance Log (`/projects/[id]/hindrances`, `/m/field?module=hindrances`):** Categorized delay tracker (`Utility`, `ROW`, `Drawing delay`, `Material`, `Weather`, `Approval`), days lost, responsible party, critical-path flag, and EOT linkage.
-11. **Module 11 — Manpower Report (`/projects/[id]/manpower`, `/m/field?module=manpower`):** Trade-wise planned vs actual headcount, induction status, working/overtime hours, and automated `manDays = round(actualHeadcount * (workingHours + overtimeHours) / 8, 2)`.
-12. **Module 12 — Project Schedule (`/projects/[id]/schedule`):** Baseline/revised WBS-linked tasks, planned vs actual %, weightage %, milestone/critical-path markers, and live weighted `SPI`.
-13. **Module 13 — MOM (`/projects/[id]/mom`):** Structured meeting minutes, attendees, open/closed action items with owners and due dates.
-14. **Module 14 — Dashboards (`/projects/[id]/dashboard`):** Role-based (`PMC | Contractor | Client`) executive portfolio KPIs (`SPI`, `CPI`, S-curve, cash flow, test pass rate, safe man-hours, hindrance days by cause, 3-week look-ahead), project-type-specific KPI strips, and full Module 1 Quality RFI WBS roll-up charts.
-
----
-
-## 12. Phase 2 Roadmap (Next Enhancements)
-
-1. **Offline IndexedDB Queue & Sync:** Persist offline `Draft` RFIs, field capture logs, and photo blobs in IndexedDB on mobile PWA with automatic background sync when connectivity returns.
-2. **Supabase Storage for Attachments:** Upload contractor & QC verification photos and document PDFs to private Supabase Storage buckets with signed URLs instead of inline data URLs.
-3. **Push & Email Notifications + SLA Cron:** Automated notifications on Submit, Assign/Reassign, Decision, Withdraw, Revoke, IPC certification, and scheduled SLA escalations.
-4. **Role Delegation Execution:** Time-bound delegation execution enforcing `project_role_delegations` dates and recording `onBehalfOfName` in audit events.
-5. **Server-Side Stamped PDF Export:** Generate archival PDFs (RFIs, IPCs, MPRs, MOMs) stored in Supabase Storage.
+1. **Offline IndexedDB Queue & Sync:** Persist offline `Draft` RFIs and photo blobs in IndexedDB on mobile PWA with automatic background sync when connectivity returns.
+2. **Supabase Storage for Attachments:** Upload contractor & QC verification photos and test certificates to private Supabase Storage buckets with signed URLs instead of inline data URLs.
+3. **Push & Email Notifications + SLA Cron:** Automated notifications on Submit, Assign/Reassign, Decision, Withdraw, Revoke, and scheduled SLA Near-Breach / Breach escalations.
+4. **Role Delegation Execution:** Time-bound QC Lead delegation UI (`startDate` / `endDate`) recording `onBehalfOfName` in audit events.
+5. **Server-Side Stamped PDF Export:** Generate archival PDFs with embedded photos and audit trail stored in Supabase Storage.
