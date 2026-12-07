@@ -7,6 +7,7 @@ import { MobileShell } from "@/components/MobileShell";
 import { PointBadge, SlaBadge } from "@/components/Badges";
 import { useApp } from "@/lib/store/AppContext";
 import { computeRfiSla, formatShortDateTime } from "@/lib/sla";
+import { getRfiLocationDisplay } from "@/lib/wbs";
 
 function MobileAssignInner() {
   const searchParams = useSearchParams();
@@ -99,7 +100,7 @@ function MobileAssignInner() {
                     {rev.activityName}
                   </div>
                   <div className="text-xs text-[#434655] mt-0.5">
-                    {rev.tower} · {rev.floor} · {rev.subLocation}
+                    {getRfiLocationDisplay(rev)}
                   </div>
                   <div className="font-mono-tabular text-[11px] text-[#747686] mt-0.5">
                     Requested {formatShortDateTime(rev.requestedInspectionAt)}

@@ -7,6 +7,7 @@ import { WebShell } from "@/components/WebShell";
 import { PointBadge, SlaBadge, StatusBadge } from "@/components/Badges";
 import { useApp } from "@/lib/store/AppContext";
 import { computeRfiSla, formatShortDateTime } from "@/lib/sla";
+import { getRfiLocationDisplay } from "@/lib/wbs";
 
 export default function QcLeadQueuePage({
   params,
@@ -59,7 +60,7 @@ export default function QcLeadQueuePage({
     if (statusFilter !== "All" && r.status !== statusFilter) return false;
     if (search.trim()) {
       const q = search.toLowerCase();
-      const hay = `${r.rfiNumber} ${rev.subLocation} ${rev.drawingNumber} ${rev.activityName}`.toLowerCase();
+      const hay = `${r.rfiNumber} ${rev.wbsPath ?? ""} ${rev.tower} ${rev.floor} ${rev.subLocation} ${rev.drawingNumber} ${rev.activityName}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -305,7 +306,7 @@ export default function QcLeadQueuePage({
                     <td className="py-3 px-4 align-top">
                       <div className="font-bold text-[#191C1E]">{rev.activityName}</div>
                       <div className="text-xs text-[#434655] mt-0.5">
-                        {rev.tower} · {rev.floor} · {rev.subLocation} ·{" "}
+                        {getRfiLocationDisplay(rev)} ·{" "}
                         <span className="font-bold">{rfi.contractorOrgName}</span>
                       </div>
                     </td>

@@ -15,18 +15,29 @@ import {
   RfiRevision,
   RfiStatus,
   UserRole,
+  WbsExecutionMode,
+  WbsMode,
   WbsNode,
 } from "../types";
+import {
+  buildTemplateWbsNodes,
+  computeNextWbsMetadata,
+  getWbsChildren,
+  getWbsDescendantIds,
+  MAX_WBS_DEPTH,
+} from "../wbs";
 import {
   createAuditEvent,
   validateRevisionForSubmit,
 } from "../workflow";
 import { getSupabaseClient, isSupabaseConfigured } from "../supabase/client";
 import {
+  deleteWbsNodesFromSupabase,
   fetchAllAppDataFromSupabase,
   insertAuditEventToSupabase,
   syncRfiRecordToSupabase,
   uploadAttachmentToStorage,
+  upsertWbsNodesToSupabase,
 } from "../supabase/repository";
 import {
   SEED_DELEGATIONS,
@@ -69,7 +80,11 @@ interface AppContextValue extends AppState {
   }) => Promise<{ ok: boolean; error?: string; needsVerification?: boolean }>;
   signOut: () => Promise<void>;
   resetPassword: (email: string) => Promise<{ ok: boolean; error?: string }>;
-  createProject: (p: Omit<Project, "id" | "modules" | "slaConfig" | "pmName">) => Project;
+  createProject: (
+    p: Omit<Project, "id" | "modules" | "slaConfig" | "pmName" | "wbsMode"> & {
+      wbsMode?: WbsMode;
+    }
+  ) => Project;
   deleteProject: (projectId: string) => void;
   addPerson: (
     p: Omit<CompanyPerson, "id">,
@@ -77,7 +92,22 @@ interface AppContextValue extends AppState {
   ) => Promise<{ ok: boolean; message?: string }>;
   togglePersonStatus: (personId: string) => void;
   toggleProjectMember: (projectId: string, personId: string) => void;
-  addWbsNode: (node: Omit<WbsNode, "id">) => void;
+  addWbsNode: (node: {
+    projectId: string;
+    parentId: string | null;
+    levelType: string;
+    name: string;
+    executionMode?: WbsExecutionMode;
+    streamGroup?: string;
+    allowRfi?: boolean;
+  }) => WbsNode | null;
+  updateWbsNode: (
+    nodeId: string,
+    patch: Partial<Pick<WbsNode, "name" | "levelType" | "executionMode" | "streamGroup" | "allowRfi">>
+  ) => void;
+  deleteWbsNode: (nodeId: string) => void;
+  cloneWbsSubtreeToSiblings: (sourceNodeId: string, targetParentIds: string[]) => number;
+  updateProjectWbsMode: (projectId: string, wbsMode: WbsMode) => void;
   createInviteCode: (params: {
     projectId: string;
     orgId: string;
@@ -104,6 +134,37 @@ interface AppContextValue extends AppState {
   addDelegation: (d: Omit<Delegation, "id">) => void;
   updateProjectSla: (projectId: string, slaConfig: Project["slaConfig"]) => void;
   resetDemoData: () => void;
+}
+
+function normalizeAppState(raw: AppState): AppState {
+  const projects = (raw.projects ?? []).map((p) => ({
+    ...p,
+    wbsMode: p.wbsMode ?? "hybrid",
+  }));
+  const rawNodes = raw.wbsNodes ?? [];
+  const byId = new Map(rawNodes.map((n) => [n.id, n]));
+  const wbsNodes: WbsNode[] = rawNodes.map((n, idx) => {
+    let depth = n.depth;
+    if (!depth) {
+      depth = 1;
+      let cur = n.parentId ? byId.get(n.parentId) : undefined;
+      const seen = new Set<string>([n.id]);
+      while (cur && !seen.has(cur.id)) {
+        seen.add(cur.id);
+        depth += 1;
+        cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+      }
+    }
+    return {
+      ...n,
+      code: n.code ?? String(idx + 1),
+      depth: Math.min(MAX_WBS_DEPTH, depth),
+      executionMode: n.executionMode ?? "parallel",
+      allowRfi: Boolean(n.allowRfi),
+      sortOrder: typeof n.sortOrder === "number" ? n.sortOrder : idx + 1,
+    };
+  });
+  return { ...raw, projects, wbsNodes };
 }
 
 const STORAGE_KEY = "anuman_sitecheck_state_v1";
@@ -176,7 +237,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw && active) {
           const parsed = JSON.parse(raw) as AppState;
-          setState(parsed);
+          setState(normalizeAppState(parsed));
         }
       } catch {
         // ignore storage errors
@@ -449,9 +510,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const createProject: AppContextValue["createProject"] = (p) => {
+    const projId = newUuid();
     const proj: Project = {
       ...p,
-      id: newUuid(),
+      wbsMode: p.wbsMode ?? "hybrid",
+      id: projId,
       pmName: currentUser ? `${currentUser.firstName} ${currentUser.lastName}` : "Siddharth Deore",
       modules: ["Design", "Execution", "Daily Log", "Quality", "Safety"],
       slaConfig: {
@@ -461,23 +524,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         noticePeriodHours: 24,
       },
     };
-    setState((s) => ({ ...s, projects: [proj, ...s.projects] }));
+    const templateNodes = buildTemplateWbsNodes(proj.id, proj.scheduleType, newUuid);
+    setState((s) => ({
+      ...s,
+      projects: [proj, ...s.projects],
+      wbsNodes: [...s.wbsNodes, ...templateNodes],
+    }));
     const sb = getSupabaseClient();
     if (sb) {
-      void sb.from("projects").insert({
-        id: proj.id,
-        code: proj.code,
-        name: proj.name,
-        client_name: proj.clientName,
-        location: proj.location,
-        currency: proj.currency,
-        schedule_type: proj.scheduleType,
-        start_date: proj.startDate,
-        end_date: proj.endDate,
-        pm_name: proj.pmName,
-        modules: proj.modules,
-        sla_config: proj.slaConfig,
-      });
+      void sb
+        .from("projects")
+        .insert({
+          id: proj.id,
+          code: proj.code,
+          name: proj.name,
+          client_name: proj.clientName,
+          location: proj.location,
+          currency: proj.currency,
+          schedule_type: proj.scheduleType,
+          wbs_mode: proj.wbsMode,
+          start_date: proj.startDate,
+          end_date: proj.endDate,
+          pm_name: proj.pmName,
+          modules: proj.modules,
+          sla_config: proj.slaConfig,
+        })
+        .then(({ error }) => {
+          if (!error && templateNodes.length > 0) {
+            void upsertWbsNodesToSupabase(templateNodes);
+          }
+        });
     }
     return proj;
   };
@@ -617,17 +693,143 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const addWbsNode: AppContextValue["addWbsNode"] = (node) => {
-    const newNode: WbsNode = { ...node, id: newUuid() };
+    const meta = computeNextWbsMetadata(state.wbsNodes, node.projectId, node.parentId);
+    const parent = node.parentId
+      ? state.wbsNodes.find((n) => n.id === node.parentId)
+      : undefined;
+    if (parent && parent.depth >= MAX_WBS_DEPTH) {
+      return null;
+    }
+    const newNode: WbsNode = {
+      id: newUuid(),
+      projectId: node.projectId,
+      parentId: node.parentId,
+      levelType: node.levelType,
+      name: node.name,
+      code: meta.code,
+      depth: meta.depth,
+      executionMode: node.executionMode ?? "parallel",
+      streamGroup: node.streamGroup,
+      allowRfi: Boolean(node.allowRfi),
+      sortOrder: meta.sortOrder,
+    };
     setState((s) => ({ ...s, wbsNodes: [...s.wbsNodes, newNode] }));
+    if (isSupabaseConfigured()) {
+      void upsertWbsNodesToSupabase([newNode]);
+    }
+    return newNode;
+  };
+
+  const updateWbsNode: AppContextValue["updateWbsNode"] = (nodeId, patch) => {
+    let updatedNode: WbsNode | undefined;
+    setState((s) => ({
+      ...s,
+      wbsNodes: s.wbsNodes.map((n) => {
+        if (n.id !== nodeId) return n;
+        updatedNode = { ...n, ...patch };
+        return updatedNode;
+      }),
+    }));
+    if (updatedNode && isSupabaseConfigured()) {
+      void upsertWbsNodesToSupabase([updatedNode]);
+    }
+  };
+
+  const deleteWbsNode: AppContextValue["deleteWbsNode"] = (nodeId) => {
+    const idsToDelete = getWbsDescendantIds(state.wbsNodes, nodeId);
+    const deleteSet = new Set(idsToDelete);
+    setState((s) => ({
+      ...s,
+      wbsNodes: s.wbsNodes.filter((n) => !deleteSet.has(n.id)),
+    }));
+    if (isSupabaseConfigured()) {
+      void deleteWbsNodesFromSupabase(idsToDelete);
+    }
+  };
+
+  const cloneWbsSubtreeToSiblings: AppContextValue["cloneWbsSubtreeToSiblings"] = (
+    sourceNodeId,
+    targetParentIds
+  ) => {
+    const sourceNode = state.wbsNodes.find((n) => n.id === sourceNodeId);
+    if (!sourceNode) return 0;
+
+    const created: WbsNode[] = [];
+    const copyChildren = (
+      srcParentId: string,
+      destParent: WbsNode,
+      workingNodes: WbsNode[]
+    ) => {
+      if (destParent.depth >= MAX_WBS_DEPTH) return;
+      const srcChildren = getWbsChildren(state.wbsNodes, sourceNode.projectId, srcParentId);
+      const existingDestChildren = getWbsChildren(
+        workingNodes,
+        sourceNode.projectId,
+        destParent.id
+      );
+      const existingNames = new Set(
+        existingDestChildren.map((c) => c.name.trim().toLowerCase())
+      );
+
+      srcChildren.forEach((child) => {
+        if (existingNames.has(child.name.trim().toLowerCase())) {
+          const matchedDest = existingDestChildren.find(
+            (c) => c.name.trim().toLowerCase() === child.name.trim().toLowerCase()
+          );
+          if (matchedDest) {
+            copyChildren(child.id, matchedDest, workingNodes);
+          }
+          return;
+        }
+        const meta = computeNextWbsMetadata(workingNodes, destParent.projectId, destParent.id);
+        const cloned: WbsNode = {
+          id: newUuid(),
+          projectId: destParent.projectId,
+          parentId: destParent.id,
+          levelType: child.levelType,
+          name: child.name,
+          code: meta.code,
+          depth: meta.depth,
+          executionMode: child.executionMode,
+          streamGroup: child.streamGroup,
+          allowRfi: Boolean(child.allowRfi),
+          sortOrder: meta.sortOrder,
+        };
+        created.push(cloned);
+        workingNodes.push(cloned);
+        copyChildren(child.id, cloned, workingNodes);
+      });
+    };
+
+    const working = [...state.wbsNodes];
+    targetParentIds.forEach((targetId) => {
+      if (targetId === sourceNodeId) return;
+      const destNode = working.find((n) => n.id === targetId);
+      if (destNode) {
+        copyChildren(sourceNodeId, destNode, working);
+      }
+    });
+
+    if (created.length > 0) {
+      setState((s) => ({ ...s, wbsNodes: [...s.wbsNodes, ...created] }));
+      if (isSupabaseConfigured()) {
+        void upsertWbsNodesToSupabase(created);
+      }
+    }
+    return created.length;
+  };
+
+  const updateProjectWbsMode: AppContextValue["updateProjectWbsMode"] = (
+    projectId,
+    wbsMode
+  ) => {
+    setState((s) => ({
+      ...s,
+      projects: s.projects.map((p) => (p.id === projectId ? { ...p, wbsMode } : p)),
+    }));
     const sb = getSupabaseClient();
     if (sb) {
-      void sb.from("wbs_nodes").insert({
-        id: newNode.id,
-        project_id: newNode.projectId,
-        parent_id: newNode.parentId,
-        level_type: newNode.levelType,
-        name: newNode.name,
-      });
+      void sb.from("projects").update({ wbs_mode: wbsMode }).eq("id", projectId);
     }
   };
 
@@ -711,7 +913,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
 
     if (submitNow) {
-      const errors = validateRevisionForSubmit(candidateRev, project.slaConfig);
+      const projectWbs = state.wbsNodes.filter((n) => n.projectId === projectId);
+      const errors = validateRevisionForSubmit(
+        candidateRev,
+        project.slaConfig,
+        Date.now(),
+        projectWbs
+      );
       if (errors.length > 0) {
         return { ok: false, errors };
       }
@@ -1130,6 +1338,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         togglePersonStatus,
         toggleProjectMember,
         addWbsNode,
+        updateWbsNode,
+        deleteWbsNode,
+        cloneWbsSubtreeToSiblings,
+        updateProjectWbsMode,
         createInviteCode,
         addTemplate,
         createOrUpdateDraftRfi,

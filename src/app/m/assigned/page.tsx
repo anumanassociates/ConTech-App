@@ -8,6 +8,7 @@ import { MobileShell } from "@/components/MobileShell";
 import { PointBadge, SlaBadge, StatusBadge } from "@/components/Badges";
 import { useApp } from "@/lib/store/AppContext";
 import { computeRfiSla } from "@/lib/sla";
+import { getRfiLocationDisplay } from "@/lib/wbs";
 
 function MobileAssignedInner() {
   const searchParams = useSearchParams();
@@ -82,8 +83,7 @@ function MobileAssignedInner() {
                     {rev.activityName}
                   </div>
                   <div className="text-xs text-[#434655] mt-0.5">
-                    {rev.tower} · {rev.floor} · {rev.subLocation} ·{" "}
-                    {rfi.contractorOrgName}
+                    {getRfiLocationDisplay(rev)} · {rfi.contractorOrgName}
                   </div>
                 </div>
 

@@ -1,10 +1,11 @@
 "use client";
 
-import React, { use } from "react";
+import React, { use, useState } from "react";
 import { WebShell } from "@/components/WebShell";
 import { useApp } from "@/lib/store/AppContext";
 import { computeRfiSla } from "@/lib/sla";
 import { canUserSeeRfi } from "@/lib/workflow";
+import { getProjectWbsStats, getRfiRollupBucket } from "@/lib/wbs";
 
 export default function ProjectDashboardPage({
   params,
@@ -12,7 +13,8 @@ export default function ProjectDashboardPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
-  const { projects, rfis, currentUser } = useApp();
+  const { projects, rfis, wbsNodes, currentUser } = useApp();
+  const [rollupDepth, setRollupDepth] = useState<1 | 2 | "leaf">(1);
   const project = projects.find((p) => p.id === id);
 
   if (!project || !currentUser) {
@@ -76,7 +78,8 @@ export default function ProjectDashboardPage({
   });
   const maxAging = Math.max(1, ...agingBuckets.map((b) => b.count));
 
-  // 3. Location-wise RFI status
+  // 3. Location-wise RFI status (WBS Roll-up supporting Synchronous L1/L2 & Asymmetric Leaf)
+  const wbsStats = getProjectWbsStats(wbsNodes, id);
   const locationMap = new Map<
     string,
     { approved: number; pending: number; returnedRejected: number; draft: number }
@@ -87,7 +90,9 @@ export default function ProjectDashboardPage({
       r.currentRevision > 1
         ? r.revisions.find((x) => x.revisionNo === r.currentRevision - 1)
         : undefined;
-    const loc = rev?.tower || "Unassigned";
+    const loc = rev
+      ? getRfiRollupBucket(rev, wbsNodes, id, rollupDepth)
+      : "Unassigned";
     const entry = locationMap.get(loc) ?? {
       approved: 0,
       pending: 0,
@@ -268,19 +273,37 @@ export default function ProjectDashboardPage({
 
           {/* Graph 2: Location-wise RFI Status */}
           <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-5 space-y-4">
-            <div className="flex items-start justify-between gap-2">
+            <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h2 className="font-headline font-bold text-base text-[#191C1E]">
-                  Location-wise RFI Status
+                  Location-wise RFI Status (WBS Roll-up)
                 </h2>
                 <p className="text-xs text-[#434655]">
-                  Stacked breakdown by Tower / Zone
+                  {project.wbsMode ?? "hybrid"} WBS ·{" "}
+                  {wbsStats.parallelRootCount} parallel L1 streams ·{" "}
+                  {wbsStats.isAsymmetric
+                    ? `Asymmetric L${wbsStats.minLeafDepth}–L${wbsStats.maxLeafDepth}`
+                    : `Depth L${wbsStats.maxLeafDepth}`}
                 </p>
               </div>
-              <div className="flex flex-wrap gap-2 text-[10px] font-bold">
-                <span className="text-[#15803D]">● Approved</span>
-                <span className="text-[#0037B0]">● Pending QC</span>
-                <span className="text-[#BA1A1A]">● Returned/Rejected</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={rollupDepth}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setRollupDepth(v === "leaf" ? "leaf" : (Number(v) as 1 | 2));
+                  }}
+                  className="px-2 py-1 rounded-[4px] border border-[#C4C5D7] text-[11px] font-bold bg-[#F7F9FB]"
+                >
+                  <option value={1}>Roll-up: L1 Workstreams</option>
+                  <option value={2}>Roll-up: L2 Sub-levels</option>
+                  <option value="leaf">Full Asymmetric Leaf</option>
+                </select>
+                <div className="flex flex-wrap gap-2 text-[10px] font-bold">
+                  <span className="text-[#15803D]">● Approved</span>
+                  <span className="text-[#0037B0]">● Pending QC</span>
+                  <span className="text-[#BA1A1A]">● Returned/Rejected</span>
+                </div>
               </div>
             </div>
             <div className="space-y-3">

@@ -5,9 +5,15 @@ import Link from "next/link";
 import { AlertTriangle, Camera, ChevronRight, Plus, Trash2, X } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
 import { PointBadge, SlaBadge, StatusBadge } from "@/components/Badges";
+import {
+  resolveInitialWbsSelection,
+  WbsCascadingSelector,
+  WbsSelectionValue,
+} from "@/components/WbsCascadingSelector";
 import { useApp } from "@/lib/store/AppContext";
 import { canUserSeeRfi } from "@/lib/workflow";
 import { computeRfiSla, formatShortDateTime } from "@/lib/sla";
+import { getRfiLocationDisplay } from "@/lib/wbs";
 import { PointType, RfiAttachment, RfiRecord } from "@/lib/types";
 
 const ACTIVITY_OPTIONS = [
@@ -41,20 +47,9 @@ export default function ProjectQualityRfiPage({
   const [showModal, setShowModal] = useState(false);
   const [editingRfiId, setEditingRfiId] = useState<string | undefined>(undefined);
 
-  const towers = wbsNodes.filter((n) => n.projectId === id && n.levelType === "Tower");
-  const getFloorsForTowerName = (towerName: string) => {
-    const tw = towers.find((t) => t.name === towerName);
-    if (!tw) return [];
-    return wbsNodes.filter(
-      (n) => n.projectId === id && n.levelType === "Floor" && n.parentId === tw.id
-    );
-  };
-
-  const initialTower = towers[0]?.name ?? "Tower A";
-  const initialFloors = getFloorsForTowerName(initialTower);
-
-  const [tower, setTower] = useState(initialTower);
-  const [floor, setFloor] = useState(initialFloors[0]?.name ?? "Level 01");
+  const [wbsSel, setWbsSel] = useState<WbsSelectionValue>(() =>
+    resolveInitialWbsSelection(wbsNodes, id)
+  );
   const [subLocation, setSubLocation] = useState("");
   const [element, setElement] = useState("");
   const [activity, setActivity] = useState<string>("Structure");
@@ -125,18 +120,9 @@ export default function ProjectQualityRfiPage({
     return r.status === "Draft" && prev?.decision === "Returned";
   });
 
-  const handleTowerChange = (newTower: string) => {
-    setTower(newTower);
-    const fls = getFloorsForTowerName(newTower);
-    setFloor(fls[0]?.name ?? "");
-  };
-
   const openNewModal = () => {
-    const defaultTw = towers[0]?.name ?? "Tower A";
-    const defaultFl = getFloorsForTowerName(defaultTw)[0]?.name ?? "";
     setEditingRfiId(undefined);
-    setTower(defaultTw);
-    setFloor(defaultFl);
+    setWbsSel(resolveInitialWbsSelection(wbsNodes, id));
     setSubLocation("");
     setElement("");
     setActivity("Structure");
@@ -153,8 +139,9 @@ export default function ProjectQualityRfiPage({
     const rev = rfi.revisions.find((r) => r.revisionNo === rfi.currentRevision);
     if (!rev) return;
     setEditingRfiId(rfi.id);
-    setTower(rev.tower);
-    setFloor(rev.floor);
+    setWbsSel(
+      resolveInitialWbsSelection(wbsNodes, id, rev.wbsNodeId, rev.tower, rev.floor)
+    );
     setSubLocation(rev.subLocation);
     setElement(rev.element);
     const isStandard = ACTIVITY_OPTIONS.includes(
@@ -217,8 +204,10 @@ export default function ProjectQualityRfiPage({
       rfiId: editingRfiId,
       submitNow,
       revision: {
-        tower,
-        floor,
+        wbsNodeId: wbsSel.wbsNodeId,
+        wbsPath: wbsSel.wbsPath,
+        tower: wbsSel.tower,
+        floor: wbsSel.floor,
         subLocation,
         element: element || subLocation || "Element",
         discipline: resolvedDiscipline,
@@ -246,7 +235,6 @@ export default function ProjectQualityRfiPage({
 
   const editingRfi = editingRfiId ? rfis.find((r) => r.id === editingRfiId) : undefined;
   const editingPrevRev = editingRfi ? getPrevDecisionRev(editingRfi) : undefined;
-  const currentFloors = getFloorsForTowerName(tower);
 
   return (
     <WebShell projectId={id}>
@@ -405,8 +393,7 @@ export default function ProjectQualityRfiPage({
                     )}
                     <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-[#434655]">
                       <span>
-                        <strong>Location:</strong> {rev.tower} · {rev.floor} ·{" "}
-                        {rev.subLocation}
+                        <strong>Location:</strong> {getRfiLocationDisplay(rev)}
                       </span>
                       <span>
                         <strong>Raised By:</strong> {rfi.createdByName} (
@@ -489,45 +476,15 @@ export default function ProjectQualityRfiPage({
               </div>
             )}
 
-            {/* 1. Location (WBS-connected) */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-[#434655] mb-1">
-                  Tower / Zone (WBS)
-                </label>
-                <select
-                  value={tower}
-                  onChange={(e) => handleTowerChange(e.target.value)}
-                  className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
-                >
-                  {towers.map((t) => (
-                    <option key={t.id} value={t.name}>
-                      {t.name}
-                    </option>
-                  ))}
-                  {towers.length === 0 && <option value="Tower A">Tower A</option>}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-[#434655] mb-1">
-                  Floor / Level (WBS)
-                </label>
-                <select
-                  value={floor}
-                  onChange={(e) => setFloor(e.target.value)}
-                  className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
-                >
-                  {currentFloors.length === 0 ? (
-                    <option value="">No levels in WBS</option>
-                  ) : (
-                    currentFloors.map((fl) => (
-                      <option key={fl.id} value={fl.name}>
-                        {fl.name}
-                      </option>
-                    ))
-                  )}
-                </select>
-              </div>
+            {/* 1. Location (Dynamic Synchronous / Asynchronous WBS) */}
+            <div className="space-y-3">
+              <WbsCascadingSelector
+                projectId={id}
+                wbsNodes={wbsNodes}
+                value={wbsSel}
+                onChange={setWbsSel}
+                layout="grid"
+              />
               <div>
                 <label className="block text-xs font-bold text-[#434655] mb-1">
                   Sub Location / Grid

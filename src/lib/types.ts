@@ -82,6 +82,15 @@ export interface SlaConfig {
   noticePeriodHours: number; // default 24
 }
 
+export type WbsMode = "synchronous" | "asynchronous" | "hybrid";
+
+export type WbsExecutionMode = "parallel" | "sequential";
+
+export type ScheduleTemplateType =
+  | "Blank WBS"
+  | "Standard Residential"
+  | "Asymmetric Infrastructure";
+
 export interface Project {
   id: string;
   code: string;
@@ -89,7 +98,8 @@ export interface Project {
   clientName: string;
   location: string;
   currency: "INR" | "USD";
-  scheduleType: "Blank WBS" | "Standard Residential";
+  scheduleType: ScheduleTemplateType;
+  wbsMode: WbsMode;
   startDate: string;
   endDate: string;
   pmName: string;
@@ -110,8 +120,14 @@ export interface WbsNode {
   id: string;
   projectId: string;
   parentId: string | null;
-  levelType: "Tower" | "Floor" | "Zone";
+  levelType: string; // e.g. Workstream, Phase, Tower, Floor, Zone, Package, Element
   name: string;
+  code: string; // e.g. "1", "1.1", "1.1.2"
+  depth: number; // 1..6
+  executionMode: WbsExecutionMode; // "parallel" (synchronous) | "sequential"
+  streamGroup?: string;
+  allowRfi?: boolean; // Optional: allow RFIs even when node has child branches
+  sortOrder: number;
 }
 
 export interface ChecklistTemplateItem {
@@ -174,6 +190,8 @@ export interface RfiAuditEvent {
 export interface RfiRevision {
   revisionNo: number;
   status: RfiStatus;
+  wbsNodeId?: string;
+  wbsPath?: string;
   tower: string;
   floor: string;
   subLocation: string;

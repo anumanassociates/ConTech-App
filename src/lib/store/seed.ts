@@ -148,7 +148,8 @@ export const SEED_PROJECTS: Project[] = [
     clientName: "Anuman",
     location: "Pune",
     currency: "INR",
-    scheduleType: "Blank WBS",
+    scheduleType: "Standard Residential",
+    wbsMode: "hybrid",
     startDate: "2026-12-01",
     endDate: "2028-03-31",
     pmName: "Ankita Verma",
@@ -167,7 +168,8 @@ export const SEED_PROJECTS: Project[] = [
     clientName: "PMC",
     location: "Mumbai",
     currency: "INR",
-    scheduleType: "Standard Residential",
+    scheduleType: "Asymmetric Infrastructure",
+    wbsMode: "asynchronous",
     startDate: "2026-08-15",
     endDate: "2028-11-30",
     pmName: "Sarah Chen",
@@ -196,19 +198,34 @@ export const SEED_PROJECT_MEMBERS: ProjectMember[] = [
 ];
 
 export const SEED_WBS: WbsNode[] = [
-  { id: "wbs-ta", projectId: "prj-res", parentId: null, levelType: "Tower", name: "Tower A" },
-  { id: "wbs-tb", projectId: "prj-res", parentId: null, levelType: "Tower", name: "Tower B" },
-  { id: "wbs-tc", projectId: "prj-res", parentId: null, levelType: "Tower", name: "Tower C" },
-  { id: "wbs-ta-f1", projectId: "prj-res", parentId: "wbs-ta", levelType: "Floor", name: "Level 01" },
-  { id: "wbs-ta-f2", projectId: "prj-res", parentId: "wbs-ta", levelType: "Floor", name: "Level 02" },
-  { id: "wbs-ta-f3", projectId: "prj-res", parentId: "wbs-ta", levelType: "Floor", name: "Level 03" },
-  { id: "wbs-ta-f4", projectId: "prj-res", parentId: "wbs-ta", levelType: "Floor", name: "Level 04" },
-  { id: "wbs-tb-f1", projectId: "prj-res", parentId: "wbs-tb", levelType: "Floor", name: "Level 01" },
-  { id: "wbs-tb-f2", projectId: "prj-res", parentId: "wbs-tb", levelType: "Floor", name: "Level 02" },
-  { id: "wbs-tc-f1", projectId: "prj-res", parentId: "wbs-tc", levelType: "Floor", name: "Level 01" },
-  { id: "wbs-tc-f2", projectId: "prj-res", parentId: "wbs-tc", levelType: "Floor", name: "Level 02" },
-  { id: "wbs-ml4-s14", projectId: "prj-ml4", parentId: null, levelType: "Tower", name: "Viaduct Span 14" },
-  { id: "wbs-ml4-p14", projectId: "prj-ml4", parentId: "wbs-ml4-s14", levelType: "Floor", name: "Pier P-14" },
+  // Project 1: Residential — Synchronous parallel Towers (A, B, C) + asymmetric shallow External Works
+  { id: "wbs-ta", projectId: "prj-res", parentId: null, levelType: "Tower", name: "Tower A", code: "1", depth: 1, executionMode: "parallel", streamGroup: "Residential Towers", sortOrder: 1 },
+  { id: "wbs-tb", projectId: "prj-res", parentId: null, levelType: "Tower", name: "Tower B", code: "2", depth: 1, executionMode: "parallel", streamGroup: "Residential Towers", sortOrder: 2 },
+  { id: "wbs-tc", projectId: "prj-res", parentId: null, levelType: "Tower", name: "Tower C", code: "3", depth: 1, executionMode: "parallel", streamGroup: "Residential Towers", sortOrder: 3 },
+  { id: "wbs-ext", projectId: "prj-res", parentId: null, levelType: "Workstream", name: "External Works", code: "4", depth: 1, executionMode: "parallel", streamGroup: "Site Infrastructure", sortOrder: 4 },
+  { id: "wbs-ext-bw", projectId: "prj-res", parentId: "wbs-ext", levelType: "Package", name: "Boundary Wall & Gate", code: "4.1", depth: 2, executionMode: "sequential", sortOrder: 1 },
+
+  { id: "wbs-ta-f1", projectId: "prj-res", parentId: "wbs-ta", levelType: "Floor", name: "Level 01", code: "1.1", depth: 2, executionMode: "sequential", allowRfi: true, sortOrder: 1 },
+  { id: "wbs-ta-f2", projectId: "prj-res", parentId: "wbs-ta", levelType: "Floor", name: "Level 02", code: "1.2", depth: 2, executionMode: "sequential", sortOrder: 2 },
+  { id: "wbs-ta-f3", projectId: "prj-res", parentId: "wbs-ta", levelType: "Floor", name: "Level 03", code: "1.3", depth: 2, executionMode: "sequential", sortOrder: 3 },
+  { id: "wbs-ta-f4", projectId: "prj-res", parentId: "wbs-ta", levelType: "Floor", name: "Level 04", code: "1.4", depth: 2, executionMode: "sequential", allowRfi: true, sortOrder: 4 },
+  { id: "wbs-ta-f4-zn", projectId: "prj-res", parentId: "wbs-ta-f4", levelType: "Zone", name: "Zone North (B4–C4)", code: "1.4.1", depth: 3, executionMode: "parallel", sortOrder: 1 },
+  { id: "wbs-ta-f4-zs", projectId: "prj-res", parentId: "wbs-ta-f4", levelType: "Zone", name: "Zone South (A1–B3)", code: "1.4.2", depth: 3, executionMode: "parallel", sortOrder: 2 },
+
+  { id: "wbs-tb-f1", projectId: "prj-res", parentId: "wbs-tb", levelType: "Floor", name: "Level 01", code: "2.1", depth: 2, executionMode: "sequential", allowRfi: true, sortOrder: 1 },
+  { id: "wbs-tb-f1-w2", projectId: "prj-res", parentId: "wbs-tb-f1", levelType: "Zone", name: "Zone W2 · Chiller Core", code: "2.1.1", depth: 3, executionMode: "parallel", sortOrder: 1 },
+  { id: "wbs-tb-f2", projectId: "prj-res", parentId: "wbs-tb", levelType: "Floor", name: "Level 02", code: "2.2", depth: 2, executionMode: "sequential", sortOrder: 2 },
+  { id: "wbs-tc-f1", projectId: "prj-res", parentId: "wbs-tc", levelType: "Floor", name: "Level 01", code: "3.1", depth: 2, executionMode: "sequential", sortOrder: 1 },
+  { id: "wbs-tc-f2", projectId: "prj-res", parentId: "wbs-tc", levelType: "Floor", name: "Level 02", code: "3.2", depth: 2, executionMode: "sequential", sortOrder: 2 },
+
+  // Project 2: Metro Line 4 — Asynchronous / Asymmetric WBS (Level 2 shallow branch vs Level 5 deep branch)
+  { id: "wbs-ml4-util", projectId: "prj-ml4", parentId: null, levelType: "Workstream", name: "Site Utilities", code: "1", depth: 1, executionMode: "parallel", streamGroup: "Corridor Enabling", sortOrder: 1 },
+  { id: "wbs-ml4-util-dr", projectId: "prj-ml4", parentId: "wbs-ml4-util", levelType: "Package", name: "Stormwater Drainage", code: "1.1", depth: 2, executionMode: "sequential", sortOrder: 1 },
+  { id: "wbs-ml4-s14", projectId: "prj-ml4", parentId: null, levelType: "Workstream", name: "Viaduct Span 14", code: "2", depth: 1, executionMode: "parallel", streamGroup: "Mainline Viaduct", sortOrder: 2 },
+  { id: "wbs-ml4-p14", projectId: "prj-ml4", parentId: "wbs-ml4-s14", levelType: "Zone", name: "Pier P-14", code: "2.1", depth: 2, executionMode: "sequential", sortOrder: 1 },
+  { id: "wbs-ml4-p14-cap", projectId: "prj-ml4", parentId: "wbs-ml4-p14", levelType: "Package", name: "Pier Cap", code: "2.1.1", depth: 3, executionMode: "sequential", sortOrder: 1 },
+  { id: "wbs-ml4-p14-cant", projectId: "prj-ml4", parentId: "wbs-ml4-p14-cap", levelType: "Sub-Package", name: "East Cantilever Wing", code: "2.1.1.1", depth: 4, executionMode: "parallel", sortOrder: 1 },
+  { id: "wbs-ml4-p14-pt", projectId: "prj-ml4", parentId: "wbs-ml4-p14-cant", levelType: "Element", name: "PT Anchor Zone", code: "2.1.1.1.1", depth: 5, executionMode: "sequential", sortOrder: 1 },
 ];
 
 export const SEED_TEMPLATES: ChecklistTemplate[] = [
@@ -302,6 +319,8 @@ export const SEED_RFIS: RfiRecord[] = [
       {
         revisionNo: 1,
         status: "Submitted",
+        wbsNodeId: "wbs-ta-f3",
+        wbsPath: "Tower A › Level 03",
         tower: "Tower A",
         floor: "Level 03",
         subLocation: "Pier P-14 · Core Wall",
@@ -362,6 +381,8 @@ export const SEED_RFIS: RfiRecord[] = [
       {
         revisionNo: 1,
         status: "Returned",
+        wbsNodeId: "wbs-ta-f4-zn",
+        wbsPath: "Tower A › Level 04 › Zone North (B4–C4)",
         tower: "Tower A",
         floor: "Level 04",
         subLocation: "Grid B4–C4",
@@ -394,6 +415,8 @@ export const SEED_RFIS: RfiRecord[] = [
       {
         revisionNo: 2,
         status: "In Review",
+        wbsNodeId: "wbs-ta-f4-zn",
+        wbsPath: "Tower A › Level 04 › Zone North (B4–C4)",
         tower: "Tower A",
         floor: "Level 04",
         subLocation: "Grid B4–C4",
@@ -493,6 +516,8 @@ export const SEED_RFIS: RfiRecord[] = [
       {
         revisionNo: 1,
         status: "Submitted",
+        wbsNodeId: "wbs-tb-f1-w2",
+        wbsPath: "Tower B › Level 01 › Zone W2 · Chiller Core",
         tower: "Tower B",
         floor: "Level 01",
         subLocation: "Zone W2 · Chiller Riser",
@@ -549,6 +574,8 @@ export const SEED_RFIS: RfiRecord[] = [
       {
         revisionNo: 1,
         status: "Assigned",
+        wbsNodeId: "wbs-ta-f1",
+        wbsPath: "Tower A › Level 01",
         tower: "Tower A",
         floor: "Level 01",
         subLocation: "Podium Deck · Grid A1–A6",
@@ -618,6 +645,8 @@ export const SEED_RFIS: RfiRecord[] = [
       {
         revisionNo: 1,
         status: "Approved",
+        wbsNodeId: "wbs-ta-f4-zn",
+        wbsPath: "Tower A › Level 04 › Zone North (B4–C4)",
         tower: "Tower A",
         floor: "Level 04",
         subLocation: "Grid B4–C4",

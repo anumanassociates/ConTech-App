@@ -6,6 +6,7 @@ import { MobileShell } from "@/components/MobileShell";
 import { PointBadge, SlaBadge, StatusBadge } from "@/components/Badges";
 import { useApp } from "@/lib/store/AppContext";
 import { computeRfiSla, formatShortDateTime } from "@/lib/sla";
+import { getRfiLocationDisplay } from "@/lib/wbs";
 import {
   canUserSeeRfi,
   canUserWithdraw,
@@ -145,7 +146,7 @@ export default function MobileRfiDecisionPage({
             <div>
               <span className="text-[#747686] block">Location</span>
               <span className="font-bold">
-                {rev.tower} · {rev.floor} · {rev.subLocation}
+                {getRfiLocationDisplay(rev)}
               </span>
             </div>
             <div>

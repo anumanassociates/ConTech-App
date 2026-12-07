@@ -50,7 +50,10 @@ create table if not exists public.projects (
   location text not null,
   currency text not null default 'INR' check (currency in ('INR', 'USD')),
   schedule_type text not null default 'Blank WBS' check (
-    schedule_type in ('Blank WBS', 'Standard Residential')
+    schedule_type in ('Blank WBS', 'Standard Residential', 'Asymmetric Infrastructure')
+  ),
+  wbs_mode text not null default 'hybrid' check (
+    wbs_mode in ('synchronous', 'asynchronous', 'hybrid')
   ),
   start_date date not null,
   end_date date not null,
@@ -77,13 +80,21 @@ create table if not exists public.project_members (
   unique (project_id, person_id)
 );
 
--- 5. WBS NODES (Cascading Tower -> Floor -> Zone)
+-- 5. WBS NODES (Synchronous Parallel & Asynchronous Variable-Depth up to 6 levels)
 create table if not exists public.wbs_nodes (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects(id) on delete cascade,
   parent_id uuid references public.wbs_nodes(id) on delete cascade,
-  level_type text not null check (level_type in ('Tower', 'Floor', 'Zone')),
+  level_type text not null,
   name text not null,
+  code text not null default '',
+  depth int not null default 1 check (depth >= 1 and depth <= 6),
+  execution_mode text not null default 'parallel' check (
+    execution_mode in ('parallel', 'sequential')
+  ),
+  stream_group text,
+  allow_rfi boolean not null default false,
+  sort_order int not null default 0,
   created_at timestamptz not null default now()
 );
 
@@ -146,8 +157,10 @@ create table if not exists public.rfi_revisions (
   rfi_id uuid not null references public.rfis(id) on delete cascade,
   revision_no int not null,
   status text not null,
+  wbs_node_id uuid references public.wbs_nodes(id) on delete set null,
+  wbs_path text,
   tower text not null,
-  floor text not null,
+  floor text not null default '',
   sub_location text not null,
   element text not null,
   discipline text not null,

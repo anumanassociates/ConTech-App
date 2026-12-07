@@ -118,6 +118,7 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
     location: p.location,
     currency: p.currency,
     scheduleType: p.schedule_type,
+    wbsMode: p.wbs_mode ?? "hybrid",
     startDate: p.start_date,
     endDate: p.end_date,
     pmName: p.pm_name,
@@ -139,13 +140,34 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
     active: m.active,
   }));
 
-  const wbsNodes: WbsNode[] = (wbsRes.data ?? []).map((w) => ({
+  const rawWbs: WbsNode[] = (wbsRes.data ?? []).map((w, idx) => ({
     id: w.id,
     projectId: w.project_id,
     parentId: w.parent_id,
     levelType: w.level_type,
     name: w.name,
+    code: w.code ?? "",
+    depth: typeof w.depth === "number" ? w.depth : 1,
+    executionMode: w.execution_mode ?? "parallel",
+    streamGroup: w.stream_group ?? undefined,
+    allowRfi: Boolean(w.allow_rfi),
+    sortOrder: typeof w.sort_order === "number" ? w.sort_order : idx + 1,
   }));
+
+  // Backfill depth/code in memory for legacy rows created prior to migration 002
+  const wbsById = new Map(rawWbs.map((w) => [w.id, w]));
+  const wbsNodes: WbsNode[] = rawWbs.map((w) => {
+    if (!w.parentId || w.depth > 1) return w;
+    let d = 1;
+    let cur = w.parentId ? wbsById.get(w.parentId) : undefined;
+    const seen = new Set<string>([w.id]);
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      d += 1;
+      cur = cur.parentId ? wbsById.get(cur.parentId) : undefined;
+    }
+    return { ...w, depth: d };
+  });
 
   const templates: ChecklistTemplate[] = (tplRes.data ?? []).map((t) => ({
     id: t.id,
@@ -174,8 +196,10 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
     list.push({
       revisionNo: r.revision_no,
       status: r.status,
+      wbsNodeId: r.wbs_node_id ?? undefined,
+      wbsPath: r.wbs_path ?? undefined,
       tower: r.tower,
-      floor: r.floor,
+      floor: r.floor ?? "",
       subLocation: r.sub_location,
       element: r.element,
       discipline: r.discipline,
@@ -300,8 +324,10 @@ export async function syncRfiRecordToSupabase(rfi: RfiRecord): Promise<void> {
         rfi_id: rfi.id,
         revision_no: rev.revisionNo,
         status: rev.status,
+        wbs_node_id: rev.wbsNodeId ?? null,
+        wbs_path: rev.wbsPath ?? null,
         tower: rev.tower,
-        floor: rev.floor,
+        floor: rev.floor ?? "",
         sub_location: rev.subLocation,
         element: rev.element,
         discipline: rev.discipline,
@@ -361,5 +387,36 @@ export async function insertAuditEventToSupabase(evt: RfiAuditEvent): Promise<vo
   });
   if (error) {
     console.error("Supabase audit insert error:", error.message);
+  }
+}
+
+export async function upsertWbsNodesToSupabase(nodes: WbsNode[]): Promise<void> {
+  const supabase = getSupabaseClient();
+  if (!supabase || nodes.length === 0) return;
+  const rows = nodes.map((n) => ({
+    id: n.id,
+    project_id: n.projectId,
+    parent_id: n.parentId,
+    level_type: n.levelType,
+    name: n.name,
+    code: n.code,
+    depth: n.depth,
+    execution_mode: n.executionMode,
+    stream_group: n.streamGroup ?? null,
+    allow_rfi: Boolean(n.allowRfi),
+    sort_order: n.sortOrder,
+  }));
+  const { error } = await supabase.from("wbs_nodes").upsert(rows);
+  if (error) {
+    console.error("Supabase wbs_nodes upsert error:", error.message);
+  }
+}
+
+export async function deleteWbsNodesFromSupabase(nodeIds: string[]): Promise<void> {
+  const supabase = getSupabaseClient();
+  if (!supabase || nodeIds.length === 0) return;
+  const { error } = await supabase.from("wbs_nodes").delete().in("id", nodeIds);
+  if (error) {
+    console.error("Supabase wbs_nodes delete error:", error.message);
   }
 }

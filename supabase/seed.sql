@@ -8,9 +8,9 @@ insert into public.organizations (id, name, type) values
   ('11111111-1111-1111-1111-111111111103', 'VoltMech MEP', 'contractor')
 on conflict do nothing;
 
-insert into public.projects (id, code, name, client_name, location, currency, schedule_type, start_date, end_date, pm_name) values
-  ('22222222-2222-2222-2222-222222222201', 'Anuman', 'Residential project', 'Anuman', 'Pune', 'INR', 'Blank WBS', '2026-12-01', '2028-03-31', 'Ankita Verma'),
-  ('22222222-2222-2222-2222-222222222202', 'PRJ-ML4', 'Metro Line 4 — Viaduct', 'PMC', 'Mumbai', 'INR', 'Standard Residential', '2026-08-15', '2028-11-30', 'Sarah Chen')
+insert into public.projects (id, code, name, client_name, location, currency, schedule_type, wbs_mode, start_date, end_date, pm_name) values
+  ('22222222-2222-2222-2222-222222222201', 'Anuman', 'Residential project', 'Anuman', 'Pune', 'INR', 'Standard Residential', 'hybrid', '2026-12-01', '2028-03-31', 'Ankita Verma'),
+  ('22222222-2222-2222-2222-222222222202', 'PRJ-ML4', 'Metro Line 4 — Viaduct', 'PMC', 'Mumbai', 'INR', 'Asymmetric Infrastructure', 'asynchronous', '2026-08-15', '2028-11-30', 'Sarah Chen')
 on conflict do nothing;
 
 insert into public.invite_codes (code, project_id, org_id, role, expires_at) values

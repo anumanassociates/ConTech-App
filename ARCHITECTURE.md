@@ -97,10 +97,24 @@ erDiagram
         text client_name
         text location
         text currency "INR | USD"
-        text schedule_type
+        text schedule_type "Blank WBS | Standard Residential | Asymmetric Infrastructure"
+        text wbs_mode "synchronous | asynchronous | hybrid"
         date start_date
         date end_date
         jsonb sla_config "assign_hrs, review_hrs, warn_hrs, notice_hrs"
+    }
+    WBS_NODES {
+        uuid id PK
+        uuid project_id FK
+        uuid parent_id FK
+        text level_type "Workstream | Tower | Floor | Zone | Package | Element"
+        text name
+        text code "1, 1.1, 1.1.2"
+        int depth "1..6"
+        text execution_mode "parallel | sequential"
+        text stream_group
+        boolean allow_rfi
+        int sort_order
     }
     INVITE_CODES {
         uuid id PK
@@ -131,6 +145,10 @@ erDiagram
         uuid rfi_id FK
         int revision_no
         text status
+        uuid wbs_node_id FK
+        text wbs_path
+        text tower
+        text floor
         timestamp requested_inspection_at
         timestamp submitted_at
         timestamp assigned_at

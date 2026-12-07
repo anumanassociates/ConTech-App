@@ -14,6 +14,13 @@ import {
 } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
 import { useApp } from "@/lib/store/AppContext";
+import { ScheduleTemplateType, WbsMode } from "@/lib/types";
+
+const WBS_MODE_LABELS: Record<WbsMode, string> = {
+  hybrid: "Hybrid WBS (Sync + Async)",
+  synchronous: "Synchronous WBS",
+  asynchronous: "Asynchronous WBS",
+};
 
 export default function ProjectsPage() {
   const { projects, projectMembers, currentUser, createProject, deleteProject } = useApp();
@@ -25,9 +32,8 @@ export default function ProjectsPage() {
   const [clientName, setClientName] = useState("");
   const [location, setLocation] = useState("");
   const [currency, setCurrency] = useState<"INR" | "USD">("INR");
-  const [scheduleType, setScheduleType] = useState<"Blank WBS" | "Standard Residential">(
-    "Blank WBS"
-  );
+  const [scheduleType, setScheduleType] = useState<ScheduleTemplateType>("Blank WBS");
+  const [wbsMode, setWbsMode] = useState<WbsMode>("hybrid");
   const [startDate, setStartDate] = useState("2026-12-03");
   const [endDate, setEndDate] = useState("2028-03-31");
 
@@ -58,6 +64,7 @@ export default function ProjectsPage() {
       location: location.trim() || "Site",
       currency,
       scheduleType,
+      wbsMode,
       startDate,
       endDate,
     });
@@ -112,9 +119,14 @@ export default function ProjectsPage() {
                   <span className="font-mono-tabular text-xs font-semibold px-2 py-0.5 rounded-[4px] bg-[#F2F4F6] border border-[#C4C5D7] text-[#191C1E]">
                     {p.code}
                   </span>
-                  <span className="font-mono-tabular text-xs font-semibold text-[#434655]">
-                    {p.currency}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-bold bg-[#E0F2FE] text-[#0369A1]">
+                      {WBS_MODE_LABELS[p.wbsMode ?? "hybrid"]}
+                    </span>
+                    <span className="font-mono-tabular text-xs font-semibold text-[#434655]">
+                      {p.currency}
+                    </span>
+                  </div>
                 </div>
 
                 <div>
@@ -272,21 +284,37 @@ export default function ProjectsPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-[#434655] mb-1">
-                    Schedule
+                    Schedule / WBS Template
                   </label>
                   <select
                     value={scheduleType}
-                    onChange={(e) =>
-                      setScheduleType(
-                        e.target.value as "Blank WBS" | "Standard Residential"
-                      )
-                    }
+                    onChange={(e) => {
+                      const val = e.target.value as ScheduleTemplateType;
+                      setScheduleType(val);
+                      if (val === "Standard Residential") setWbsMode("synchronous");
+                      else if (val === "Asymmetric Infrastructure") setWbsMode("asynchronous");
+                    }}
                     className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-[#FFFFFF]"
                   >
                     <option value="Blank WBS">Blank WBS (Start Empty)</option>
-                    <option value="Standard Residential">Standard Residential</option>
+                    <option value="Standard Residential">Standard Residential (Sync L3)</option>
+                    <option value="Asymmetric Infrastructure">Asymmetric Infrastructure (L2–L5)</option>
                   </select>
                 </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#434655] mb-1">
+                  WBS Structure Mode
+                </label>
+                <select
+                  value={wbsMode}
+                  onChange={(e) => setWbsMode(e.target.value as WbsMode)}
+                  className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-[#FFFFFF]"
+                >
+                  <option value="hybrid">Hybrid — Synchronous Parallel &amp; Asymmetric Depths</option>
+                  <option value="synchronous">Synchronous — Parallel Uniform Workstreams</option>
+                  <option value="asynchronous">Asynchronous (Asymmetric) — Variable Depth (L1–L6)</option>
+                </select>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>

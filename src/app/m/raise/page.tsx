@@ -4,6 +4,11 @@ import React, { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Camera, Trash2, WifiOff } from "lucide-react";
 import { MobileShell } from "@/components/MobileShell";
+import {
+  resolveInitialWbsSelection,
+  WbsCascadingSelector,
+  WbsSelectionValue,
+} from "@/components/WbsCascadingSelector";
 import { useApp } from "@/lib/store/AppContext";
 import { PointType, RfiAttachment } from "@/lib/types";
 
@@ -38,26 +43,15 @@ function MobileRaiseRfiInner() {
         )
       : undefined;
 
-  const towers = wbsNodes.filter(
-    (n) => n.projectId === project?.id && n.levelType === "Tower"
+  const [wbsSel, setWbsSel] = useState<WbsSelectionValue>(() =>
+    resolveInitialWbsSelection(
+      wbsNodes,
+      project?.id ?? "",
+      existingRev?.wbsNodeId,
+      existingRev?.tower,
+      existingRev?.floor
+    )
   );
-  const getFloorsForTowerName = (towerName: string) => {
-    const tw = towers.find((t) => t.name === towerName);
-    if (!tw) return [];
-    return wbsNodes.filter(
-      (n) =>
-        n.projectId === project?.id &&
-        n.levelType === "Floor" &&
-        n.parentId === tw.id
-    );
-  };
-
-  const defaultTower = existingRev?.tower ?? towers[0]?.name ?? "Tower A";
-  const defaultFloor =
-    existingRev?.floor ?? getFloorsForTowerName(defaultTower)[0]?.name ?? "";
-
-  const [tower, setTower] = useState(defaultTower);
-  const [floor, setFloor] = useState(defaultFloor);
   const [subLocation, setSubLocation] = useState(existingRev?.subLocation ?? "");
   const [element, setElement] = useState(existingRev?.element ?? "");
 
@@ -106,14 +100,6 @@ function MobileRaiseRfiInner() {
     );
   }
 
-  const currentFloors = getFloorsForTowerName(tower);
-
-  const handleTowerChange = (newTw: string) => {
-    setTower(newTw);
-    const fls = getFloorsForTowerName(newTw);
-    setFloor(fls[0]?.name ?? "");
-  };
-
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
@@ -149,8 +135,10 @@ function MobileRaiseRfiInner() {
       rfiId: existingRfi?.id,
       submitNow,
       revision: {
-        tower,
-        floor,
+        wbsNodeId: wbsSel.wbsNodeId,
+        wbsPath: wbsSel.wbsPath,
+        tower: wbsSel.tower,
+        floor: wbsSel.floor,
         subLocation,
         element: element || subLocation || "Element",
         discipline: resolvedDiscipline,
@@ -210,40 +198,15 @@ function MobileRaiseRfiInner() {
         {/* 1. Location */}
         <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4 space-y-3">
           <div className="text-xs font-bold uppercase tracking-wider text-[#0037B0]">
-            1. Location (WBS)
+            1. Location (WBS · Sync &amp; Async)
           </div>
-          <div>
-            <label className="block text-xs font-bold text-[#434655] mb-1">
-              Tower / Zone
-            </label>
-            <select
-              value={tower}
-              onChange={(e) => handleTowerChange(e.target.value)}
-              className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
-            >
-              {towers.map((t) => (
-                <option key={t.id} value={t.name}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-bold text-[#434655] mb-1">
-              Floor / Level
-            </label>
-            <select
-              value={floor}
-              onChange={(e) => setFloor(e.target.value)}
-              className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
-            >
-              {currentFloors.map((fl) => (
-                <option key={fl.id} value={fl.name}>
-                  {fl.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          <WbsCascadingSelector
+            projectId={project.id}
+            wbsNodes={wbsNodes}
+            value={wbsSel}
+            onChange={setWbsSel}
+            layout="stack"
+          />
           <div>
             <label className="block text-xs font-bold text-[#434655] mb-1">
               Sub Location / Grid

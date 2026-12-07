@@ -17,6 +17,7 @@ import { WebShell } from "@/components/WebShell";
 import { PointBadge, SlaBadge, StatusBadge } from "@/components/Badges";
 import { useApp } from "@/lib/store/AppContext";
 import { computeRfiSla, formatShortDateTime } from "@/lib/sla";
+import { getRfiLocationDisplay } from "@/lib/wbs";
 import {
   canUserRevoke,
   canUserSeeRfi,
@@ -205,9 +206,9 @@ export default function InspectorReviewPage({
           {/* Metadata Grid */}
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 pt-4 border-t border-[#ECEEF0] text-xs">
             <div>
-              <div className="text-[#747686] font-bold">Location</div>
+              <div className="text-[#747686] font-bold">Location (WBS)</div>
               <div className="font-bold text-[#191C1E] mt-0.5">
-                {rev.tower} · {rev.floor} · {rev.subLocation}
+                {getRfiLocationDisplay(rev)}
               </div>
             </div>
             <div>

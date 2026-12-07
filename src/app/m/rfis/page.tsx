@@ -8,6 +8,7 @@ import { MobileShell } from "@/components/MobileShell";
 import { PointBadge, SlaBadge, StatusBadge } from "@/components/Badges";
 import { useApp } from "@/lib/store/AppContext";
 import { computeRfiSla } from "@/lib/sla";
+import { getRfiLocationDisplay } from "@/lib/wbs";
 import { canUserSeeRfi } from "@/lib/workflow";
 import { RfiRecord } from "@/lib/types";
 
@@ -158,7 +159,7 @@ function MobileMyRfisInner() {
                     {rev.activityName}
                   </div>
                   <div className="text-xs text-[#434655]">
-                    {rev.tower} · {rev.floor} · {rev.subLocation}
+                    {getRfiLocationDisplay(rev)}
                   </div>
 
                   {rfi.status === "Draft" && prevRev?.officialRemarks && (

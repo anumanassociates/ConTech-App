@@ -6,16 +6,37 @@ import {
   RfiRevision,
   SlaConfig,
   UserRole,
+  WbsNode,
 } from "./types";
+import {
+  getWbsNodeById,
+  isWbsNodeRfiEligible,
+  resolveWbsNodeFromLegacy,
+} from "./wbs";
 
 export function validateRevisionForSubmit(
   rev: RfiRevision,
   slaConfig: SlaConfig,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  projectWbsNodes?: WbsNode[]
 ): string[] {
   const errors: string[] = [];
-  if (!rev.tower) errors.push("Tower / Zone is required.");
-  if (!rev.floor) errors.push("Floor / Level is required.");
+  if (projectWbsNodes && projectWbsNodes.length > 0) {
+    const projectId = projectWbsNodes[0].projectId;
+    const selectedNode = rev.wbsNodeId
+      ? getWbsNodeById(projectWbsNodes, rev.wbsNodeId)
+      : resolveWbsNodeFromLegacy(projectWbsNodes, projectId, rev.tower, rev.floor);
+
+    if (!selectedNode && !rev.tower.trim()) {
+      errors.push("WBS Location is required.");
+    } else if (selectedNode && !isWbsNodeRfiEligible(projectWbsNodes, selectedNode)) {
+      errors.push(
+        `Please select down to a leaf level under "${selectedNode.name}" (or enable Allow RFI on that node).`
+      );
+    }
+  } else if (!rev.tower.trim()) {
+    errors.push("WBS Location is required.");
+  }
   if (!rev.subLocation.trim()) errors.push("Sub Location / Grid is required.");
   if (!rev.discipline) errors.push("Activity / Discipline is required.");
   if (!rev.workDescription.trim()) errors.push("Activity details are required.");
