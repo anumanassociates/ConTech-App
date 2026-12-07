@@ -283,17 +283,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     password,
   }) => {
     const cleanEmail = email.trim().toLowerCase();
-    const codeObj = state.inviteCodes.find(
+    const sb = getSupabaseClient();
+    let codeObj = state.inviteCodes.find(
       (c) =>
         c.code.toUpperCase() === inviteCode.trim().toUpperCase() &&
         !c.usedByEmail &&
         new Date(c.expiresAt).getTime() > Date.now()
     );
+
+    if (isSupabaseConfigured() && sb) {
+      const { data: dbCode } = await sb
+        .from("invite_codes")
+        .select("*")
+        .ilike("code", inviteCode.trim())
+        .maybeSingle();
+      if (
+        dbCode &&
+        !dbCode.used_by_email &&
+        new Date(dbCode.expires_at).getTime() > Date.now()
+      ) {
+        codeObj = {
+          id: dbCode.id,
+          code: dbCode.code,
+          projectId: dbCode.project_id,
+          orgId: dbCode.org_id,
+          role: dbCode.role,
+          discipline: dbCode.discipline ?? undefined,
+          createdAt: dbCode.created_at,
+          expiresAt: dbCode.expires_at,
+          usedByEmail: dbCode.used_by_email ?? undefined,
+        };
+      } else {
+        codeObj = undefined;
+      }
+    }
+
     if (!codeObj) {
       return { ok: false, error: "Invalid, expired, or already-used invite code." };
     }
 
-    const sb = getSupabaseClient();
     let authUserId: string | undefined;
     let needsVerification = false;
 

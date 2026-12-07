@@ -383,3 +383,27 @@ create policy "rfi_photos_update" on storage.objects
 create policy "rfi_photos_read" on storage.objects
   for select to authenticated
   using (bucket_id = 'rfi-photos');
+
+-- ============================================================================
+-- DATA API TABLE GRANTS FOR ANON & AUTHENTICATED
+-- ============================================================================
+
+grant usage on schema public to anon, authenticated;
+
+grant select, insert, update, delete on
+  public.organizations,
+  public.company_people,
+  public.projects,
+  public.project_members,
+  public.wbs_nodes,
+  public.checklist_templates,
+  public.invite_codes,
+  public.rfis,
+  public.rfi_revisions,
+  public.rfi_audit_events,
+  public.delegations
+to authenticated;
+
+grant select, update on public.invite_codes to anon;
+grant insert on public.company_people, public.project_members to anon;
+grant execute on function public.current_person() to authenticated;
