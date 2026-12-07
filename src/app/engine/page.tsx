@@ -5,12 +5,16 @@ import Link from "next/link";
 import { FileText, FolderTree, Users } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
 
+import { useApp } from "@/lib/store/AppContext";
+
 export default function EnginePage() {
+  const { projects } = useApp();
+  const firstProjectId = projects[0]?.id;
   const cards = [
     {
       title: "WBS",
       desc: "Work breakdown structure and standard activity templates.",
-      href: "/projects/prj-res/setup?tab=wbs",
+      href: firstProjectId ? `/projects/${firstProjectId}/setup?tab=wbs` : "/projects",
       icon: FolderTree,
     },
     {

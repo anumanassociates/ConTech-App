@@ -32,6 +32,7 @@ export function WebShell({
     isCloudConnected,
     currentUser,
     currentOrg,
+    orgs,
     people,
     projects,
     rfis,
@@ -42,12 +43,21 @@ export function WebShell({
   const [showSwitcher, setShowSwitcher] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showDelegateModal, setShowDelegateModal] = useState(false);
-  const [delegateToId, setDelegateToId] = useState("usr-fernandez");
+  const [delegateToId, setDelegateToId] = useState("");
   const [delegateStart, setDelegateStart] = useState("2026-12-04");
   const [delegateEnd, setDelegateEnd] = useState("2026-12-10");
 
   const project = projectId ? projects.find((p) => p.id === projectId) : undefined;
-  const qcPeople = people.filter((p) => p.orgId === "org-qc" && p.status === "Active");
+  const qcPeople = people.filter((p) => {
+    if (p.status !== "Active") return false;
+    const org = orgs.find((o) => o.id === p.orgId);
+    return org?.type === "qc_team" || p.department === "QC";
+  });
+  const resolvedDelegateToId = qcPeople.some(
+    (p) => p.id === delegateToId && p.id !== currentUser?.id
+  )
+    ? delegateToId
+    : qcPeople.find((p) => p.id !== currentUser?.id)?.id ?? "";
 
   useEffect(() => {
     if (isCloudConnected && !currentUser) {
@@ -428,7 +438,7 @@ export function WebShell({
                   Delegate to
                 </label>
                 <select
-                  value={delegateToId}
+                  value={resolvedDelegateToId}
                   onChange={(e) => setDelegateToId(e.target.value)}
                   className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] bg-[#FFFFFF] text-sm"
                 >
@@ -477,10 +487,11 @@ export function WebShell({
               <button
                 type="button"
                 onClick={() => {
+                  if (!resolvedDelegateToId) return;
                   addDelegation({
                     projectId: project.id,
                     fromPersonId: currentUser.id,
-                    toPersonId: delegateToId,
+                    toPersonId: resolvedDelegateToId,
                     startDate: delegateStart,
                     endDate: delegateEnd,
                   });

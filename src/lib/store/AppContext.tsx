@@ -119,17 +119,19 @@ function newUuid(): string {
   });
 }
 
+const cloudMode = isSupabaseConfigured();
+
 const initialState: AppState = {
-  orgs: SEED_ORGS,
-  people: SEED_PEOPLE,
-  projects: SEED_PROJECTS,
-  projectMembers: SEED_PROJECT_MEMBERS,
-  wbsNodes: SEED_WBS,
-  templates: SEED_TEMPLATES,
-  inviteCodes: SEED_INVITE_CODES,
-  rfis: SEED_RFIS,
-  delegations: SEED_DELEGATIONS,
-  currentUserId: isSupabaseConfigured() ? null : "usr-sarah",
+  orgs: cloudMode ? [] : SEED_ORGS,
+  people: cloudMode ? [] : SEED_PEOPLE,
+  projects: cloudMode ? [] : SEED_PROJECTS,
+  projectMembers: cloudMode ? [] : SEED_PROJECT_MEMBERS,
+  wbsNodes: cloudMode ? [] : SEED_WBS,
+  templates: cloudMode ? [] : SEED_TEMPLATES,
+  inviteCodes: cloudMode ? [] : SEED_INVITE_CODES,
+  rfis: cloudMode ? [] : SEED_RFIS,
+  delegations: cloudMode ? [] : SEED_DELEGATIONS,
+  currentUserId: cloudMode ? null : "usr-sarah",
 };
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -491,10 +493,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const addPerson: AppContextValue["addPerson"] = async (p, initialPassword) => {
     const person: CompanyPerson = { ...p, id: newUuid() };
-    setState((s) => ({ ...s, people: [...s.people, person] }));
     const sb = getSupabaseClient();
     if (sb) {
-      await sb.from("company_people").insert({
+      const { error: dbErr } = await sb.from("company_people").insert({
         id: person.id,
         org_id: person.orgId,
         employee_id: person.employeeId,
@@ -508,6 +509,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         discipline: person.discipline ?? null,
         status: person.status,
       });
+
+      if (dbErr) {
+        console.error("company_people insert error:", dbErr.message);
+        return { ok: false, message: `Database error: ${dbErr.message}` };
+      }
+
+      setState((s) => ({ ...s, people: [...s.people, person] }));
 
       // Create auth user immediately (if initialPassword given) or send email invite
       try {
@@ -532,7 +540,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           message?: string;
         };
         if (data.authUserId) {
-          void sb
+          await sb
             .from("company_people")
             .update({ auth_user_id: data.authUserId })
             .eq("id", person.id);
@@ -542,6 +550,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { ok: true, message: "Person added to directory." };
       }
     }
+    setState((s) => ({ ...s, people: [...s.people, person] }));
     return { ok: true, message: "Person added to directory." };
   };
 
@@ -640,16 +649,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setState((s) => ({ ...s, inviteCodes: [inv, ...s.inviteCodes] }));
     const sb = getSupabaseClient();
     if (sb) {
-      void sb.from("invite_codes").insert({
-        id: inv.id,
-        code: inv.code,
-        project_id: inv.projectId,
-        org_id: inv.orgId,
-        role: inv.role,
-        discipline: inv.discipline ?? null,
-        created_at: inv.createdAt,
-        expires_at: inv.expiresAt,
-      });
+      void sb
+        .from("invite_codes")
+        .insert({
+          id: inv.id,
+          code: inv.code,
+          project_id: inv.projectId,
+          org_id: inv.orgId,
+          role: inv.role,
+          discipline: inv.discipline ?? null,
+          created_at: inv.createdAt,
+          expires_at: inv.expiresAt,
+        })
+        .then(({ error }) => {
+          if (error) console.error("invite_codes insert error:", error.message);
+        });
     }
     return inv;
   };

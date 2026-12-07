@@ -11,8 +11,8 @@ import { computeRfiSla } from "@/lib/sla";
 
 function MobileAssignedInner() {
   const searchParams = useSearchParams();
-  const projectId = searchParams.get("projectId") ?? "prj-res";
   const { projects, rfis, currentUser } = useApp();
+  const projectId = searchParams.get("projectId") ?? projects[0]?.id ?? "";
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
 
   if (!project || !currentUser) {

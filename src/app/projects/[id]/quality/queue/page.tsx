@@ -14,14 +14,14 @@ export default function QcLeadQueuePage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
-  const { projects, rfis, people, projectMembers, assignRfi } = useApp();
+  const { projects, rfis, orgs, people, projectMembers, assignRfi } = useApp();
   const project = projects.find((p) => p.id === id);
 
   const [disciplineFilter, setDisciplineFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
   const [search, setSearch] = useState("");
   const [assigningRfiId, setAssigningRfiId] = useState<string | null>(null);
-  const [selectedInspectorId, setSelectedInspectorId] = useState("usr-fernandez");
+  const [selectedInspectorId, setSelectedInspectorId] = useState("");
   const [reassignReason, setReassignReason] = useState("");
 
   if (!project) {
@@ -71,13 +71,12 @@ export default function QcLeadQueuePage({
       .map((m) => m.personId)
   );
 
-  const qcInspectors = people.filter(
-    (p) =>
-      p.status === "Active" &&
-      assignedMemberIds.has(p.id) &&
-      (p.orgId === "org-qc" || p.department === "QC") &&
-      (p.role === "qc_inspector" || p.role === "qc_lead")
-  );
+  const qcInspectors = people.filter((p) => {
+    if (p.status !== "Active" || !assignedMemberIds.has(p.id)) return false;
+    const org = orgs.find((o) => o.id === p.orgId);
+    const isQcTeam = org?.type === "qc_team" || p.department === "QC";
+    return isQcTeam && (p.role === "qc_inspector" || p.role === "qc_lead");
+  });
 
   const activeCountFor = (personId: string) =>
     queueRfis.filter((r) => r.assignedToPersonId === personId).length;

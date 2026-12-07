@@ -25,7 +25,7 @@ export default function MobileProjectHubPage() {
       )
   );
   const [selectedProjectId, setSelectedProjectId] = useState(
-    allowedProjects[0]?.id ?? projects[0]?.id ?? "prj-res"
+    allowedProjects[0]?.id ?? projects[0]?.id ?? ""
   );
 
   const project =

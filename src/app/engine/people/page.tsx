@@ -43,18 +43,32 @@ export default function EngineCompanyPeoplePage() {
   const [initialPassword, setInitialPassword] = useState("");
   const [designation, setDesignation] = useState("Engineer");
   const [department, setDepartment] = useState<Department>("Contractor");
-  const [orgId, setOrgId] = useState("org-apex");
+  const [orgId, setOrgId] = useState("");
   const [role, setRole] = useState<UserRole>("contractor_engineer");
 
-  const [invProjectId, setInvProjectId] = useState(projects[0]?.id ?? "prj-res");
-  const [invOrgId, setInvOrgId] = useState("org-apex");
+  const [invProjectId, setInvProjectId] = useState("");
+  const [invOrgId, setInvOrgId] = useState("");
   const [invRole, setInvRole] = useState<UserRole>("contractor_engineer");
+
+  const resolvedOrgId = orgs.some((o) => o.id === orgId)
+    ? orgId
+    : orgs[0]?.id ?? "";
+  const resolvedInvProjectId = projects.some((p) => p.id === invProjectId)
+    ? invProjectId
+    : projects[0]?.id ?? "";
+  const resolvedInvOrgId = orgs.some((o) => o.id === invOrgId)
+    ? invOrgId
+    : orgs[0]?.id ?? "";
 
   const handleAddPerson = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!resolvedOrgId) {
+      setInviteBanner("No organization loaded yet.");
+      return;
+    }
     const res = await addPerson(
       {
-        orgId,
+        orgId: resolvedOrgId,
         employeeId: employeeId || `AA ${people.length + 1}`,
         firstName,
         lastName,
@@ -300,7 +314,7 @@ export default function EngineCompanyPeoplePage() {
               </div>
               <div className="grid grid-cols-3 gap-2.5">
                 <select
-                  value={orgId}
+                  value={resolvedOrgId}
                   onChange={(e) => setOrgId(e.target.value)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs bg-white"
                 >
@@ -362,7 +376,7 @@ export default function EngineCompanyPeoplePage() {
             </h3>
             <div className="space-y-3">
               <select
-                value={invProjectId}
+                value={resolvedInvProjectId}
                 onChange={(e) => setInvProjectId(e.target.value)}
                 className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
               >
@@ -373,7 +387,7 @@ export default function EngineCompanyPeoplePage() {
                 ))}
               </select>
               <select
-                value={invOrgId}
+                value={resolvedInvOrgId}
                 onChange={(e) => setInvOrgId(e.target.value)}
                 className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
               >
@@ -404,9 +418,10 @@ export default function EngineCompanyPeoplePage() {
               <button
                 type="button"
                 onClick={() => {
+                  if (!resolvedInvProjectId || !resolvedInvOrgId) return;
                   createInviteCode({
-                    projectId: invProjectId,
-                    orgId: invOrgId,
+                    projectId: resolvedInvProjectId,
+                    orgId: resolvedInvOrgId,
                     role: invRole,
                   });
                   setShowInvite(false);

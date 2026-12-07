@@ -10,8 +10,8 @@ import { computeRfiSla, formatShortDateTime } from "@/lib/sla";
 
 function MobileAssignInner() {
   const searchParams = useSearchParams();
-  const projectId = searchParams.get("projectId") ?? "prj-res";
-  const { projects, rfis, people, projectMembers, assignRfi } = useApp();
+  const { projects, rfis, orgs, people, projectMembers, assignRfi } = useApp();
+  const projectId = searchParams.get("projectId") ?? projects[0]?.id ?? "";
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
   const [selectedByRfi, setSelectedByRfi] = useState<Record<string, string>>({});
 
@@ -40,13 +40,12 @@ function MobileAssignInner() {
       .filter((m) => m.projectId === project.id && m.active)
       .map((m) => m.personId)
   );
-  const qcInspectors = people.filter(
-    (p) =>
-      p.status === "Active" &&
-      assignedMemberIds.has(p.id) &&
-      (p.orgId === "org-qc" || p.department === "QC") &&
-      (p.role === "qc_inspector" || p.role === "qc_lead")
-  );
+  const qcInspectors = people.filter((p) => {
+    if (p.status !== "Active" || !assignedMemberIds.has(p.id)) return false;
+    const org = orgs.find((o) => o.id === p.orgId);
+    const isQcTeam = org?.type === "qc_team" || p.department === "QC";
+    return isQcTeam && (p.role === "qc_inspector" || p.role === "qc_lead");
+  });
 
   const activeCountFor = (personId: string) =>
     queueAll.filter((r) => r.assignedToPersonId === personId).length;

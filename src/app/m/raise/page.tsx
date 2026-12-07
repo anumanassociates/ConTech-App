@@ -22,10 +22,10 @@ const ACTIVITY_OPTIONS = [
 function MobileRaiseRfiInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const projectId = searchParams.get("projectId") ?? "prj-res";
   const rfiId = searchParams.get("rfiId") ?? undefined;
 
   const { projects, rfis, wbsNodes, currentUser, createOrUpdateDraftRfi } = useApp();
+  const projectId = searchParams.get("projectId") ?? projects[0]?.id ?? "";
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
   const existingRfi = rfiId ? rfis.find((r) => r.id === rfiId) : undefined;
   const existingRev = existingRfi?.revisions.find(
