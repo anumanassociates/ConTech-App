@@ -71,7 +71,10 @@ interface AppContextValue extends AppState {
   resetPassword: (email: string) => Promise<{ ok: boolean; error?: string }>;
   createProject: (p: Omit<Project, "id" | "modules" | "slaConfig" | "pmName">) => Project;
   deleteProject: (projectId: string) => void;
-  addPerson: (p: Omit<CompanyPerson, "id">) => Promise<{ ok: boolean; message?: string }>;
+  addPerson: (
+    p: Omit<CompanyPerson, "id">,
+    initialPassword?: string
+  ) => Promise<{ ok: boolean; message?: string }>;
   togglePersonStatus: (personId: string) => void;
   toggleProjectMember: (projectId: string, personId: string) => void;
   addWbsNode: (node: Omit<WbsNode, "id">) => void;
@@ -486,7 +489,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (sb) void sb.from("projects").delete().eq("id", projectId);
   };
 
-  const addPerson: AppContextValue["addPerson"] = async (p) => {
+  const addPerson: AppContextValue["addPerson"] = async (p, initialPassword) => {
     const person: CompanyPerson = { ...p, id: newUuid() };
     setState((s) => ({ ...s, people: [...s.people, person] }));
     const sb = getSupabaseClient();
@@ -506,7 +509,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         status: person.status,
       });
 
-      // Trigger email invite to create password
+      // Create auth user immediately (if initialPassword given) or send email invite
       try {
         const redirectTo =
           typeof window !== "undefined"
@@ -519,10 +522,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             email: person.email.trim().toLowerCase(),
             firstName: person.firstName,
             lastName: person.lastName,
+            password: initialPassword?.trim() || undefined,
             redirectTo,
           }),
         });
-        const data = (await resp.json()) as { invited?: boolean; message?: string };
+        const data = (await resp.json()) as {
+          invited?: boolean;
+          authUserId?: string;
+          message?: string;
+        };
+        if (data.authUserId) {
+          void sb
+            .from("company_people")
+            .update({ auth_user_id: data.authUserId })
+            .eq("id", person.id);
+        }
         return { ok: true, message: data.message };
       } catch {
         return { ok: true, message: "Person added to directory." };

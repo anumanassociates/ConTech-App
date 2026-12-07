@@ -40,6 +40,7 @@ export default function EngineCompanyPeoplePage() {
   const [lastName, setLastName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
+  const [initialPassword, setInitialPassword] = useState("");
   const [designation, setDesignation] = useState("Engineer");
   const [department, setDepartment] = useState<Department>("Contractor");
   const [orgId, setOrgId] = useState("org-apex");
@@ -51,18 +52,21 @@ export default function EngineCompanyPeoplePage() {
 
   const handleAddPerson = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await addPerson({
-      orgId,
-      employeeId: employeeId || `AA ${people.length + 1}`,
-      firstName,
-      lastName,
-      phone,
-      email,
-      designation,
-      department,
-      role,
-      status: "Active",
-    });
+    const res = await addPerson(
+      {
+        orgId,
+        employeeId: employeeId || `AA ${people.length + 1}`,
+        firstName,
+        lastName,
+        phone,
+        email,
+        designation,
+        department,
+        role,
+        status: "Active",
+      },
+      initialPassword
+    );
     if (res.message) setInviteBanner(res.message);
     setShowAdd(false);
     setEmployeeId("");
@@ -70,6 +74,7 @@ export default function EngineCompanyPeoplePage() {
     setLastName("");
     setPhone("");
     setEmail("");
+    setInitialPassword("");
   };
 
   return (
@@ -280,6 +285,19 @@ export default function EngineCompanyPeoplePage() {
                 onChange={(e) => setEmail(e.target.value)}
                 className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
               />
+              <div>
+                <input
+                  type="text"
+                  minLength={6}
+                  placeholder="Initial Password (min 6 chars — skips email rate limit)"
+                  value={initialPassword}
+                  onChange={(e) => setInitialPassword(e.target.value)}
+                  className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+                />
+                <p className="text-[11px] text-[#747686] mt-1">
+                  Recommended: set an initial password so the user can sign in immediately without waiting for email.
+                </p>
+              </div>
               <div className="grid grid-cols-3 gap-2.5">
                 <select
                   value={orgId}
