@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -35,6 +35,12 @@ export function MobileShell({
   const { isCloudConnected, currentUser, people, rfis, signInAsPerson, signOut } = useApp();
   const [showAlerts, setShowAlerts] = useState(false);
   const [showUsers, setShowUsers] = useState(false);
+
+  useEffect(() => {
+    if (isCloudConnected && !currentUser) {
+      router.replace("/m/login");
+    }
+  }, [isCloudConnected, currentUser, router]);
 
   const notifications = rfis
     .filter((r) => {

@@ -68,9 +68,10 @@ interface AppContextValue extends AppState {
     password: string;
   }) => Promise<{ ok: boolean; error?: string; needsVerification?: boolean }>;
   signOut: () => Promise<void>;
+  resetPassword: (email: string) => Promise<{ ok: boolean; error?: string }>;
   createProject: (p: Omit<Project, "id" | "modules" | "slaConfig" | "pmName">) => Project;
   deleteProject: (projectId: string) => void;
-  addPerson: (p: Omit<CompanyPerson, "id">) => void;
+  addPerson: (p: Omit<CompanyPerson, "id">) => Promise<{ ok: boolean; message?: string }>;
   togglePersonStatus: (personId: string) => void;
   toggleProjectMember: (projectId: string, personId: string) => void;
   addWbsNode: (node: Omit<WbsNode, "id">) => void;
@@ -114,7 +115,7 @@ const initialState: AppState = {
   inviteCodes: SEED_INVITE_CODES,
   rfis: SEED_RFIS,
   delegations: SEED_DELEGATIONS,
-  currentUserId: "usr-sarah", // Default logged-in QC Lead for instant web preview; user can switch or sign out
+  currentUserId: isSupabaseConfigured() ? null : "usr-sarah",
 };
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -122,37 +123,38 @@ const AppContext = createContext<AppContextValue | null>(null);
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AppState>(initialState);
   const [hydrated, setHydrated] = useState(false);
-  const [isCloudConnected, setIsCloudConnected] = useState(false);
+  const [isCloudConnected, setIsCloudConnected] = useState(() => isSupabaseConfigured());
 
   useEffect(() => {
     let active = true;
     async function init() {
       const sb = getSupabaseClient();
       if (isSupabaseConfigured() && sb) {
-        const [cloudData, sessionRes] = await Promise.all([
-          fetchAllAppDataFromSupabase(),
-          sb.auth.getSession(),
-        ]);
-        if (active && cloudData) {
-          const authUser = sessionRes.data.session?.user;
-          let matchedPersonId: string | null = null;
-          if (authUser) {
-            const matched = cloudData.people.find(
-              (p) =>
-                p.status === "Active" &&
-                p.email.toLowerCase() === (authUser.email ?? "").toLowerCase()
-            );
-            matchedPersonId = matched?.id ?? null;
+        setIsCloudConnected(true);
+        const sessionRes = await sb.auth.getSession();
+        const authUser = sessionRes.data.session?.user;
+        if (!authUser) {
+          if (active) {
+            setState((prev) => ({ ...prev, currentUserId: null }));
+            setHydrated(true);
           }
+          return;
+        }
+        const cloudData = await fetchAllAppDataFromSupabase();
+        if (active && cloudData) {
+          const matched = cloudData.people.find(
+            (p) =>
+              p.status === "Active" &&
+              p.email.toLowerCase() === (authUser.email ?? "").toLowerCase()
+          );
           setState((prev) => ({
             ...prev,
             ...(cloudData.orgs.length > 0 ? cloudData : {}),
-            currentUserId: matchedPersonId,
+            currentUserId: matched?.id ?? null,
           }));
-          setIsCloudConnected(true);
-          setHydrated(true);
-          return;
         }
+        if (active) setHydrated(true);
+        return;
       }
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
@@ -385,6 +387,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setState((s) => ({ ...s, currentUserId: null }));
   };
 
+  const resetPassword: AppContextValue["resetPassword"] = async (email) => {
+    const cleanEmail = email.trim().toLowerCase();
+    const sb = getSupabaseClient();
+    if (!isSupabaseConfigured() || !sb) {
+      return { ok: false, error: "Password reset requires live Supabase Auth." };
+    }
+    const redirectTo =
+      typeof window !== "undefined"
+        ? `${window.location.origin}/auth/set-password`
+        : undefined;
+    const { error } = await sb.auth.resetPasswordForEmail(cleanEmail, {
+      redirectTo,
+    });
+    if (error) return { ok: false, error: error.message };
+    return { ok: true };
+  };
+
   const createProject: AppContextValue["createProject"] = (p) => {
     const proj: Project = {
       ...p,
@@ -428,26 +447,49 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (sb) void sb.from("projects").delete().eq("id", projectId);
   };
 
-  const addPerson: AppContextValue["addPerson"] = (p) => {
+  const addPerson: AppContextValue["addPerson"] = async (p) => {
     const person: CompanyPerson = { ...p, id: `usr-${Date.now()}` };
     setState((s) => ({ ...s, people: [...s.people, person] }));
     const sb = getSupabaseClient();
     if (sb) {
-      void sb.from("company_people").insert({
+      await sb.from("company_people").insert({
         id: person.id,
         org_id: person.orgId,
         employee_id: person.employeeId,
         first_name: person.firstName,
         last_name: person.lastName,
         phone: person.phone,
-        email: person.email,
+        email: person.email.trim().toLowerCase(),
         designation: person.designation,
         department: person.department,
         role: person.role,
         discipline: person.discipline ?? null,
         status: person.status,
       });
+
+      // Trigger email invite to create password
+      try {
+        const redirectTo =
+          typeof window !== "undefined"
+            ? `${window.location.origin}/auth/set-password`
+            : undefined;
+        const resp = await fetch("/api/admin/invite-user", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: person.email.trim().toLowerCase(),
+            firstName: person.firstName,
+            lastName: person.lastName,
+            redirectTo,
+          }),
+        });
+        const data = (await resp.json()) as { invited?: boolean; message?: string };
+        return { ok: true, message: data.message };
+      } catch {
+        return { ok: true, message: "Person added to directory." };
+      }
     }
+    return { ok: true, message: "Person added to directory." };
   };
 
   const togglePersonStatus: AppContextValue["togglePersonStatus"] = (personId) => {
@@ -971,6 +1013,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         signInAsPerson,
         signUpWithInvite,
         signOut,
+        resetPassword,
         createProject,
         deleteProject,
         addPerson,

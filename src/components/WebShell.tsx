@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -48,6 +48,12 @@ export function WebShell({
 
   const project = projectId ? projects.find((p) => p.id === projectId) : undefined;
   const qcPeople = people.filter((p) => p.orgId === "org-qc" && p.status === "Active");
+
+  useEffect(() => {
+    if (isCloudConnected && !currentUser) {
+      router.replace("/login");
+    }
+  }, [isCloudConnected, currentUser, router]);
 
   // Build role-aware notifications (especially Returned/Rejected reasons for contractors)
   const notifications = rfis

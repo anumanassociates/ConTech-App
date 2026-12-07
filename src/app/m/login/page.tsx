@@ -7,12 +7,16 @@ import { useApp } from "@/lib/store/AppContext";
 
 export default function MobileLoginPage() {
   const router = useRouter();
-  const { isCloudConnected, signIn, signUpWithInvite, people, signInAsPerson } =
-    useApp();
-  const [tab, setTab] = useState<"signin" | "signup">("signin");
-  const [email, setEmail] = useState(
-    isCloudConnected ? "" : "pj@apexinfra.com"
-  );
+  const {
+    isCloudConnected,
+    signIn,
+    signUpWithInvite,
+    resetPassword,
+    people,
+    signInAsPerson,
+  } = useApp();
+  const [tab, setTab] = useState<"signin" | "signup" | "forgot">("signin");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [inviteCode, setInviteCode] = useState("");
   const [firstName, setFirstName] = useState("");
@@ -66,6 +70,20 @@ export default function MobileLoginPage() {
     router.push("/m");
   };
 
+  const handleForgot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setInfo("");
+    setLoading(true);
+    const res = await resetPassword(email);
+    setLoading(false);
+    if (!res.ok) {
+      setError(res.error ?? "Failed to send reset link");
+      return;
+    }
+    setInfo(`Reset link sent to ${email}.`);
+  };
+
   return (
     <div className="min-h-screen bg-[#ECEEF0] flex justify-center">
       <div className="w-full max-w-[430px] min-h-screen bg-[#F7F9FB] border-x border-[#C4C5D7] p-5 flex flex-col justify-center space-y-5">
@@ -88,9 +106,12 @@ export default function MobileLoginPage() {
               onClick={() => {
                 setTab("signin");
                 setError("");
+                setInfo("");
               }}
               className={`py-1.5 rounded-[4px] text-xs font-bold ${
-                tab === "signin" ? "bg-[#FFFFFF] text-[#0037B0]" : "text-[#434655]"
+                tab === "signin" || tab === "forgot"
+                  ? "bg-[#FFFFFF] text-[#0037B0]"
+                  : "text-[#434655]"
               }`}
             >
               Sign in
@@ -102,6 +123,7 @@ export default function MobileLoginPage() {
                 setEmail("");
                 setPassword("");
                 setError("");
+                setInfo("");
               }}
               className={`py-1.5 rounded-[4px] text-xs font-bold ${
                 tab === "signup" ? "bg-[#FFFFFF] text-[#0037B0]" : "text-[#434655]"
@@ -137,9 +159,22 @@ export default function MobileLoginPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-[#191C1E] mb-1">
-                  Password
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-bold text-[#191C1E]">
+                    Password
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab("forgot");
+                      setError("");
+                      setInfo("");
+                    }}
+                    className="text-xs font-bold text-[#0037B0] hover:underline"
+                  >
+                    Forgot?
+                  </button>
+                </div>
                 <input
                   type="password"
                   required={isCloudConnected}
@@ -155,6 +190,34 @@ export default function MobileLoginPage() {
                 className="w-full py-2.5 rounded-[6px] bg-[#0037B0] disabled:opacity-60 text-white text-sm font-bold"
               >
                 {loading ? "Verifying..." : "Sign in"}
+              </button>
+            </form>
+          ) : tab === "forgot" ? (
+            <form onSubmit={handleForgot} className="space-y-3">
+              <p className="text-xs text-[#434655]">
+                Enter your work email to receive a password reset link.
+              </p>
+              <input
+                type="email"
+                required
+                placeholder="name@company.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-[6px] border border-[#C4C5D7] text-sm"
+              />
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full py-2.5 rounded-[6px] bg-[#0037B0] text-white text-sm font-bold"
+              >
+                {loading ? "Sending..." : "Send Reset Link"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("signin")}
+                className="w-full text-xs font-bold text-[#434655]"
+              >
+                Back to Sign in
               </button>
             </form>
           ) : (

@@ -33,6 +33,7 @@ export default function EngineCompanyPeoplePage() {
   } = useApp();
   const [showAdd, setShowAdd] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
+  const [inviteBanner, setInviteBanner] = useState("");
 
   const [employeeId, setEmployeeId] = useState("");
   const [firstName, setFirstName] = useState("");
@@ -48,9 +49,9 @@ export default function EngineCompanyPeoplePage() {
   const [invOrgId, setInvOrgId] = useState("org-apex");
   const [invRole, setInvRole] = useState<UserRole>("contractor_engineer");
 
-  const handleAddPerson = (e: React.FormEvent) => {
+  const handleAddPerson = async (e: React.FormEvent) => {
     e.preventDefault();
-    addPerson({
+    const res = await addPerson({
       orgId,
       employeeId: employeeId || `AA ${people.length + 1}`,
       firstName,
@@ -62,6 +63,7 @@ export default function EngineCompanyPeoplePage() {
       role,
       status: "Active",
     });
+    if (res.message) setInviteBanner(res.message);
     setShowAdd(false);
     setEmployeeId("");
     setFirstName("");
@@ -104,6 +106,19 @@ export default function EngineCompanyPeoplePage() {
             </button>
           </div>
         </div>
+
+        {inviteBanner && (
+          <div className="p-3 rounded-[6px] bg-[#E0F2FE] border border-[#BAE6FD] text-xs font-bold text-[#0C4A6E] flex items-center justify-between">
+            <span>{inviteBanner}</span>
+            <button
+              type="button"
+              onClick={() => setInviteBanner("")}
+              className="text-[#0C4A6E] underline ml-4"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] overflow-x-auto">
           <table className="w-full text-left border-collapse">

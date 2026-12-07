@@ -7,12 +7,16 @@ import { useApp } from "@/lib/store/AppContext";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { isCloudConnected, signIn, signUpWithInvite, people, signInAsPerson } =
-    useApp();
-  const [mode, setMode] = useState<"signin" | "invite">("signin");
-  const [email, setEmail] = useState(
-    isCloudConnected ? "" : "siddharth@anuman-app.com"
-  );
+  const {
+    isCloudConnected,
+    signIn,
+    signUpWithInvite,
+    resetPassword,
+    people,
+    signInAsPerson,
+  } = useApp();
+  const [mode, setMode] = useState<"signin" | "invite" | "forgot">("signin");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPwd, setShowPwd] = useState(false);
 
@@ -70,6 +74,20 @@ export default function LoginPage() {
     router.push("/projects");
   };
 
+  const handleForgot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setInfo("");
+    setLoading(true);
+    const res = await resetPassword(email);
+    setLoading(false);
+    if (!res.ok) {
+      setError(res.error ?? "Unable to send reset email");
+      return;
+    }
+    setInfo(`Password reset link sent to ${email}. Check your inbox.`);
+  };
+
   return (
     <div className="min-h-screen bg-[#F7F9FB] flex flex-col items-center justify-center p-4">
       <div className="w-full max-w-md bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-7 space-y-6">
@@ -104,9 +122,10 @@ export default function LoginPage() {
             onClick={() => {
               setMode("signin");
               setError("");
+              setInfo("");
             }}
             className={`flex-1 pb-2.5 text-sm font-bold border-b-2 transition-colors ${
-              mode === "signin"
+              mode === "signin" || mode === "forgot"
                 ? "border-[#0037B0] text-[#0037B0]"
                 : "border-transparent text-[#434655]"
             }`}
@@ -120,6 +139,7 @@ export default function LoginPage() {
               setEmail("");
               setPassword("");
               setError("");
+              setInfo("");
             }}
             className={`flex-1 pb-2.5 text-sm font-bold border-b-2 transition-colors ${
               mode === "invite"
@@ -161,9 +181,20 @@ export default function LoginPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-[#191C1E] mb-1">
-                Password
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-bold text-[#191C1E]">Password</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode("forgot");
+                    setError("");
+                    setInfo("");
+                  }}
+                  className="text-xs font-bold text-[#0037B0] hover:underline"
+                >
+                  Forgot password?
+                </button>
+              </div>
               <div className="relative">
                 <input
                   type={showPwd ? "text" : "password"}
@@ -195,6 +226,43 @@ export default function LoginPage() {
                 Use your Project Admin&apos;s Invite Code
               </span>
             </p>
+          </form>
+        ) : mode === "forgot" ? (
+          <form onSubmit={handleForgot} className="space-y-4">
+            <p className="text-xs text-[#434655]">
+              Enter your registered work email and we&apos;ll send you a link to set or reset your password.
+            </p>
+            <div>
+              <label className="block text-xs font-bold text-[#191C1E] mb-1">
+                Work email
+              </label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@company.com"
+                className="w-full px-3 py-2.5 rounded-[6px] border border-[#C4C5D7] bg-[#FFFFFF] text-sm focus:outline-none focus:border-[#0037B0]"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 rounded-[6px] bg-[#0037B0] hover:bg-[#1D4ED8] disabled:opacity-60 text-white text-sm font-bold"
+            >
+              {loading ? "Sending link..." : "Send Password Reset Email"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode("signin");
+                setError("");
+                setInfo("");
+              }}
+              className="w-full text-xs font-bold text-[#434655] hover:text-[#191C1E]"
+            >
+              Back to Sign in
+            </button>
           </form>
         ) : (
           <form onSubmit={handleInviteSignUp} className="space-y-3">
