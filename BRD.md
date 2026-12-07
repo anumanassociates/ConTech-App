@@ -1,9 +1,9 @@
-# Business Requirements Document (BRD): SiteCheck RFI — Anuman App
+# Business Requirements Document (BRD): Anuman App — 14-Module Construction Suite & SiteCheck RFI
 
-**Document ID:** BRD-ANUMAN-RFI-001 · **Version:** 1.0 · **Date:** 7 Dec 2026  
-**Project / Product:** SiteCheck RFI (Quality Inspection Module within the Anuman App Construction Suite)  
-**Product Owner:** @Siddharth · **Contributors:** Prathmesh · **Status:** Approved / Aligned with v1.1 Build  
-**Related Documents:** [PRD.md](file:///c:/00_Storage/Contech%20App/ConTech-App/PRD.md) · [ARCHITECTURE.md](file:///c:/00_Storage/Contech%20App/ConTech-App/ARCHITECTURE.md) · [schema.sql](file:///c:/00_Storage/Contech%20App/ConTech-App/supabase/schema.sql)
+**Document ID:** BRD-ANUMAN-SUITE-002 · **Version:** 2.0 · **Date:** 7 Dec 2026  
+**Project / Product:** Anuman App Construction Management Suite (14 Modules · 5 Project Types · PMC, Contractor & Client Roles)  
+**Product Owner:** @Siddharth · **Contributors:** Prathmesh · **Status:** Approved / Aligned with v2.2 Build  
+**Related Documents:** [PRD.md](file:///c:/00_Storage/Contech%20App/ConTech-App/PRD.md) · [ARCHITECTURE.md](file:///c:/00_Storage/Contech%20App/ConTech-App/ARCHITECTURE.md) · [schema.sql](file:///c:/00_Storage/Contech%20App/ConTech-App/supabase/schema.sql) · [003_14_modules_suite.sql](file:///c:/00_Storage/Contech%20App/ConTech-App/supabase/migrations/003_14_modules_suite.sql)
 
 ---
 
@@ -136,5 +136,22 @@ flowchart LR
 
 1. **SLA Calculation Basis:** All SLA targets (`assignmentHours`, `reviewHours`, `nearBreachHours`) and the inspection `noticePeriodHours` operate on plain 24/7 clock hours in v1.0/v1.1; site holiday/shift calendars are deferred to Phase 2.
 2. **Connectivity Dependency:** While draft records can be prepared and saved locally/in-session, active network connectivity is required to synchronize with Supabase, upload attachments, submit RFIs (using authoritative server timestamps), assign inspectors, and record decisions.
-3. **Database & Security Dependency:** Production multi-contractor isolation and invite-code provisioning depend on Supabase PostgreSQL with Row-Level Security (`supabase/schema.sql` + `supabase/migrations/002_sync_async_wbs.sql`) and `SUPABASE_SERVICE_ROLE_KEY` for server-side admin user provisioning (`/api/admin/invite-user`).
-4. **Backward Compatibility:** Existing projects and RFIs created under the legacy 2-level (`Tower` / `Floor`) model must continue functioning seamlessly alongside `wbsNodeId` and `wbsPath` via `Hybrid` mode defaults and fallback normalization.
+3. **Database & Security Dependency:** Production multi-contractor isolation, Client role visibility, and invite-code provisioning depend on Supabase PostgreSQL with Row-Level Security (`supabase/schema.sql` + `supabase/migrations/002_sync_async_wbs.sql` + `supabase/migrations/003_14_modules_suite.sql`) and `SUPABASE_SERVICE_ROLE_KEY` for server-side admin user provisioning (`/api/admin/invite-user`).
+4. **Backward Compatibility:** Existing projects and RFIs created under the legacy 2-level (`Tower` / `Floor`) model must continue functioning seamlessly alongside `wbsNodeId` and `wbsPath` via `Hybrid` mode defaults, and Module 1 RFIs work seamlessly before and after applying `003_14_modules_suite.sql`.
+
+---
+
+## 9. Enterprise Expansion Requirements (14 Modules & 5 Project Types)
+
+### 9.1 Supported Sectors & Sector-Specific Schemas
+To serve civil PMC teams, Contractors, and Clients across asset classes without duplicating codebase logic, projects select one of 5 `ProjectType` templates (`industrial`, `water`, `metro`, `infrastructure`, `commercial`), driving:
+- **535 Schema-Driven Key Points:** `199` Common typed fields shared across all projects plus `63` (Industrial), `68` (Water), `69` (Metro), `68` (Infrastructure), and `68` (Commercial) sector fields rendered dynamically via `DynamicModuleFields` (`extra_data jsonb`).
+- **386 Clean Master Catalog Items & Sub-Items:** Clean-formatted domain work breakdown templates (`67` Industrial, `52` Water, `57` Metro, `167` Infrastructure, `43` Commercial) browseable at `/engine/items` and auto-seedable into project WBS trees.
+
+### 9.2 Role-Based Value & Automation Outcomes
+| Stakeholder | Core Modules & Capabilities |
+|---|---|
+| **Contractor Team** (`contractor_engineer`, `pm_contractor`) | Raises RFIs (Mod 1), uploads geotagged Site Photos (Mod 2), submits Drawings/ITPs (Mod 3), logs Safety/TBT (Mod 4), records Quality tests (Mod 6), submits IPC Bills (Mod 7), files DPRs (Mod 8), reports Hindrances (Mod 10) & Manpower (Mod 11) — strictly isolated to own `contractorOrgId`. |
+| **PMC Team** (`admin`, `pm_qc`, `qc_lead`, `qc_inspector`) | Oversees all 14 modules across contractors: certifies RFIs, assigns Document Review Codes (`A–D`), manages Contracts & BOQ (Mod 5), certifies IPCs (Mod 7), verifies DPRs, compiles 1-click Monthly Progress Reports (Mod 9), governs Schedule (Mod 12) & MOMs (Mod 13), and monitors portfolio SPI/CPI Dashboards (Mod 14). |
+| **Client / Employer** (`client`) | Read-scoped access to non-confidential Documents (`Contractor` / `Client`), IPC final `Client Approved` sign-off (Mod 7), and executive Client View Dashboards (S-Curve, SPI/CPI, Cash Flow, Safety & Milestone Look-Ahead) without seeing `PMC only` internal notes. |
+| **System Automation** | Automatically derives `Manpower manDays`, `BOQ amounts`, `IPC cumulative qty & billed %`, `Schedule weighted SPI & CPI`, one-click `MPR` compilation, and real-time `Dashboard` KPIs. |

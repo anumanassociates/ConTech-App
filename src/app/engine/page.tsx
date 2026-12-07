@@ -2,20 +2,30 @@
 
 import React from "react";
 import Link from "next/link";
-import { FileText, FolderTree, Users } from "lucide-react";
+import { FileText, FolderTree, Layers3, Users } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
-
 import { useApp } from "@/lib/store/AppContext";
+import { getFieldCatalogCounts } from "@/lib/modules/fieldCatalog";
+import { getItemsCatalogCounts } from "@/lib/modules/itemsCatalog";
 
 export default function EnginePage() {
   const { projects } = useApp();
   const firstProjectId = projects[0]?.id;
+  const fieldCounts = getFieldCatalogCounts();
+  const itemCounts = getItemsCatalogCounts();
+
   const cards = [
     {
       title: "WBS",
-      desc: "Work breakdown structure and standard activity templates.",
+      desc: "Synchronous & Asynchronous Work Breakdown Structures (L1–L6).",
       href: firstProjectId ? `/projects/${firstProjectId}/setup?tab=wbs` : "/projects",
       icon: FolderTree,
+    },
+    {
+      title: "Items & Field Catalogs",
+      desc: `${itemCounts.total} Items & Sub-Items and ${fieldCounts.total} Module Key Points across 5 project types.`,
+      href: "/engine/items",
+      icon: Layers3,
     },
     {
       title: "Company People",
@@ -39,11 +49,11 @@ export default function EnginePage() {
             Engine
           </h1>
           <p className="text-sm text-[#434655]">
-            Organization-wide master templates, people directory, and form schemas.
+            Organization-wide master templates, 386 Items &amp; Sub-Items, 535 Key Points, people directory, and form schemas.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
           {cards.map((c) => {
             const Icon = c.icon;
             return (

@@ -1,0 +1,338 @@
+"use client";
+
+import React, { use, useState } from "react";
+import { X } from "lucide-react";
+import { WebShell } from "@/components/WebShell";
+import { ModuleHeader } from "@/components/ModuleHeader";
+import { DynamicModuleFields } from "@/components/DynamicModuleFields";
+import { useApp } from "@/lib/store/AppContext";
+import { computeScheduleStats } from "@/lib/modules/calculations";
+
+export default function ScheduleOfProjectsPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = use(params);
+  const {
+    projects,
+    scheduleActivities,
+    currentUser,
+    currentOrg,
+    addScheduleActivity,
+    updateScheduleProgress,
+  } = useApp();
+  const project = projects.find((p) => p.id === id);
+
+  const [viewMode, setViewMode] = useState<"all" | "lookahead" | "critical">("all");
+  const [showAdd, setShowAdd] = useState(false);
+
+  const [wbsCode, setWbsCode] = useState("1.1");
+  const [activityId, setActivityId] = useState("");
+  const [activityName, setActivityName] = useState("");
+  const [durationDays, setDurationDays] = useState("7");
+  const [plannedStart, setPlannedStart] = useState(new Date().toISOString().slice(0, 10));
+  const [plannedFinish, setPlannedFinish] = useState(
+    new Date(Date.now() + 7 * 86400 * 1000).toISOString().slice(0, 10)
+  );
+  const [predecessorRef, setPredecessorRef] = useState("");
+  const [weightagePct, setWeightagePct] = useState("10");
+  const [isMilestone, setIsMilestone] = useState(false);
+  const [isCriticalPath, setIsCriticalPath] = useState(false);
+  const [extraData, setExtraData] = useState<Record<string, string | number | boolean>>({});
+
+  if (!project || !currentUser) {
+    return (
+      <WebShell projectId={id}>
+        <div className="text-sm text-[#434655]">Project not found or sign in required.</div>
+      </WebShell>
+    );
+  }
+
+  const allActivities = scheduleActivities.filter((a) => a.projectId === id);
+  const stats = computeScheduleStats(allActivities);
+
+  const visible =
+    viewMode === "lookahead"
+      ? stats.lookAhead3Weeks
+      : viewMode === "critical"
+      ? allActivities.filter((a) => a.isCriticalPath)
+      : allActivities;
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    addScheduleActivity({
+      projectId: id,
+      contractorOrgId: currentOrg?.type === "contractor" ? currentOrg.id : undefined,
+      baselineVersion: "Baseline-R0",
+      wbsCode,
+      activityId: activityId || `A${1050 + allActivities.length * 10}`,
+      activityName,
+      durationDays: Number(durationDays) || 1,
+      plannedStart,
+      plannedFinish,
+      predecessorRef: predecessorRef || undefined,
+      plannedPct: 50,
+      actualPct: 0,
+      weightagePct: Number(weightagePct) || 5,
+      isMilestone,
+      isCriticalPath,
+      totalFloatDays: isCriticalPath ? 0 : 5,
+      workingCalendar: "6-day week",
+      extraData,
+    });
+    setActivityName("");
+    setExtraData({});
+    setShowAdd(false);
+  };
+
+  return (
+    <WebShell projectId={id}>
+      <div className="space-y-6">
+        <ModuleHeader
+          projectId={id}
+          projectType={project.projectType ?? "commercial"}
+          moduleNo={12}
+          actionLabel={currentUser.role !== "client" ? "Add Schedule Activity" : undefined}
+          onAction={() => setShowAdd(true)}
+        />
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="bg-white border border-[#C4C5D7] rounded-[8px] p-4">
+            <div className="text-xs font-bold text-[#434655]">Planned vs Actual %</div>
+            <div className="font-mono-tabular text-2xl font-bold text-[#0037B0] mt-1">
+              {stats.plannedPct}% / {stats.actualPct}%
+            </div>
+          </div>
+          <div className="bg-white border border-[#C4C5D7] rounded-[8px] p-4">
+            <div className="text-xs font-bold text-[#434655]">Schedule Perf Index (SPI)</div>
+            <div
+              className={`font-mono-tabular text-2xl font-bold mt-1 ${
+                stats.spi >= 1 ? "text-[#15803D]" : "text-[#B45309]"
+              }`}
+            >
+              {stats.spi}
+            </div>
+          </div>
+          <div className="bg-white border border-[#C4C5D7] rounded-[8px] p-4">
+            <div className="text-xs font-bold text-[#434655]">Critical Path Tasks</div>
+            <div className="font-mono-tabular text-2xl font-bold text-[#BA1A1A] mt-1">
+              {stats.criticalCount}
+            </div>
+          </div>
+          <div className="bg-white border border-[#C4C5D7] rounded-[8px] p-4">
+            <div className="text-xs font-bold text-[#434655]">3-Week Look-Ahead</div>
+            <div className="font-mono-tabular text-2xl font-bold text-[#006A63] mt-1">
+              {stats.lookAhead3Weeks.length} active
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {[
+            { key: "all", label: `All Activities (${allActivities.length})` },
+            { key: "lookahead", label: `3-Week Look-Ahead (${stats.lookAhead3Weeks.length})` },
+            { key: "critical", label: `Critical Path (${stats.criticalCount})` },
+          ].map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => setViewMode(t.key as "all" | "lookahead" | "critical")}
+              className={`px-3 py-1.5 rounded-[6px] text-xs font-bold border ${
+                viewMode === t.key
+                  ? "bg-[#0037B0] text-white border-[#0037B0]"
+                  : "bg-white text-[#434655] border-[#C4C5D7]"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="bg-white border border-[#C4C5D7] rounded-[8px] overflow-x-auto">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="bg-[#F2F4F6] border-b border-[#C4C5D7] text-[#434655] font-bold">
+                <th className="py-2.5 px-3">WBS / ID</th>
+                <th className="py-2.5 px-3">Activity</th>
+                <th className="py-2.5 px-3">Planned Dates</th>
+                <th className="py-2.5 px-3">Predecessor &amp; Float</th>
+                <th className="py-2.5 px-3">Planned vs Actual %</th>
+                <th className="py-2.5 px-3">Update %</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#ECEEF0]">
+              {visible.map((a) => (
+                <tr key={a.id} className="hover:bg-[#F7F9FB]">
+                  <td className="py-3 px-3 font-mono-tabular">
+                    <div className="font-bold text-[#0037B0]">{a.wbsCode}</div>
+                    <div className="text-[11px] text-[#434655]">{a.activityId}</div>
+                  </td>
+                  <td className="py-3 px-3">
+                    <div className="font-bold text-[#191C1E]">{a.activityName}</div>
+                    <div className="flex items-center gap-1.5 mt-0.5">
+                      {a.isMilestone && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#E0F2FE] text-[#0369A1]">
+                          Milestone
+                        </span>
+                      )}
+                      {a.isCriticalPath && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#FFDAD6] text-[#93000A]">
+                          Critical
+                        </span>
+                      )}
+                      <span className="text-[10px] text-[#747686]">Wt {a.weightagePct}%</span>
+                    </div>
+                  </td>
+                  <td className="py-3 px-3 font-mono-tabular text-[11px]">
+                    {a.plannedStart} → {a.plannedFinish} ({a.durationDays}d)
+                  </td>
+                  <td className="py-3 px-3 text-[11px] text-[#434655]">
+                    <div>{a.predecessorRef ?? "—"}</div>
+                    <div>Float: {a.totalFloatDays}d</div>
+                  </td>
+                  <td className="py-3 px-3">
+                    <div className="font-mono-tabular font-bold mb-1">
+                      Plan {a.plannedPct}% · Act {a.actualPct}%
+                    </div>
+                    <div className="w-28 h-2 rounded bg-[#ECEEF0] overflow-hidden">
+                      <div
+                        className="h-full bg-[#0037B0]"
+                        style={{ width: `${Math.min(100, a.actualPct)}%` }}
+                      />
+                    </div>
+                  </td>
+                  <td className="py-3 px-3">
+                    {currentUser.role !== "client" && (
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={a.actualPct}
+                        onChange={(e) =>
+                          updateScheduleProgress(a.id, Number(e.target.value))
+                        }
+                        className="w-24"
+                      />
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {showAdd && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+          <form
+            onSubmit={handleSave}
+            className="bg-white border border-[#C4C5D7] rounded-[8px] max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-headline font-bold text-lg">Add Schedule Activity</h2>
+              <button type="button" onClick={() => setShowAdd(false)}>
+                <X className="w-5 h-5 text-[#747686]" />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <input
+                placeholder="WBS Code (e.g. 1.4.1)"
+                value={wbsCode}
+                onChange={(e) => setWbsCode(e.target.value)}
+                className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
+              />
+              <input
+                placeholder="Activity ID"
+                value={activityId}
+                onChange={(e) => setActivityId(e.target.value)}
+                className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
+              />
+              <input
+                type="number"
+                placeholder="Weightage %"
+                value={weightagePct}
+                onChange={(e) => setWeightagePct(e.target.value)}
+                className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
+              />
+            </div>
+            <input
+              required
+              placeholder="Activity Name"
+              value={activityName}
+              onChange={(e) => setActivityName(e.target.value)}
+              className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
+            />
+            <div className="grid grid-cols-3 gap-3">
+              <input
+                type="date"
+                value={plannedStart}
+                onChange={(e) => setPlannedStart(e.target.value)}
+                className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
+              />
+              <input
+                type="date"
+                value={plannedFinish}
+                onChange={(e) => setPlannedFinish(e.target.value)}
+                className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
+              />
+              <input
+                type="number"
+                placeholder="Duration (days)"
+                value={durationDays}
+                onChange={(e) => setDurationDays(e.target.value)}
+                className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
+              />
+            </div>
+            <div className="grid grid-cols-3 gap-3 items-center">
+              <input
+                placeholder="Predecessor (e.g. A1010 FS+0)"
+                value={predecessorRef}
+                onChange={(e) => setPredecessorRef(e.target.value)}
+                className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
+              />
+              <label className="flex items-center gap-2 text-xs font-bold">
+                <input
+                  type="checkbox"
+                  checked={isMilestone}
+                  onChange={(e) => setIsMilestone(e.target.checked)}
+                />
+                Milestone
+              </label>
+              <label className="flex items-center gap-2 text-xs font-bold">
+                <input
+                  type="checkbox"
+                  checked={isCriticalPath}
+                  onChange={(e) => setIsCriticalPath(e.target.checked)}
+                />
+                Critical Path
+              </label>
+            </div>
+            <DynamicModuleFields
+              moduleNo={12}
+              projectType={project.projectType ?? "commercial"}
+              values={extraData}
+              onChange={setExtraData}
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAdd(false)}
+                className="px-4 py-2 rounded-[6px] border border-[#C4C5D7] text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
+              >
+                Save Activity
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </WebShell>
+  );
+}

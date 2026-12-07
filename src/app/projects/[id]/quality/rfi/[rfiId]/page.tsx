@@ -189,6 +189,16 @@ export default function InspectorReviewPage({
                 <span className="text-xs font-bold text-[#006A63]">
                   {rev.discipline}
                 </span>
+                {rev.rfiType && (
+                  <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-bold bg-[#E0F2FE] text-[#0369A1]">
+                    {rev.rfiType}
+                  </span>
+                )}
+                {rev.costOrTimeImpact && (
+                  <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-bold bg-[#FEF3C7] text-[#B45309]">
+                    Cost / Time Impact
+                  </span>
+                )}
               </div>
               <h1 className="font-headline font-bold text-2xl text-[#191C1E]">
                 {rev.activityName}
@@ -240,6 +250,21 @@ export default function InspectorReviewPage({
               </div>
             </div>
           </div>
+          {rev.extraData && Object.keys(rev.extraData).length > 0 && (
+            <div className="pt-3 border-t border-[#ECEEF0] flex flex-wrap gap-2">
+              {Object.entries(rev.extraData)
+                .filter(([, v]) => v !== "" && v !== false)
+                .map(([k, v]) => (
+                  <span
+                    key={k}
+                    className="px-2.5 py-1 rounded bg-[#F7F9FB] border border-[#E2E4EC] text-[11px] text-[#191C1E]"
+                  >
+                    <strong className="text-[#006A63]">{k.split("_").slice(3).join(" ")}:</strong>{" "}
+                    {String(v)}
+                  </span>
+                ))}
+            </div>
+          )}
         </div>
 
         {/* Resubmission Callout */}

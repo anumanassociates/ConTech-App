@@ -13,6 +13,28 @@ import {
   WbsNode,
 } from "../types";
 import { getSupabaseClient } from "./client";
+import {
+  fetchSuiteModuleDataFromSupabase,
+  SuiteModuleData,
+} from "./modulesRepository";
+import { ModuleKey } from "../modules/types";
+
+const ALL_MODULES: ModuleKey[] = [
+  "rfi",
+  "photos",
+  "documents",
+  "safety",
+  "contracts",
+  "quality",
+  "ipc",
+  "dpr",
+  "mpr",
+  "hindrances",
+  "manpower",
+  "schedule",
+  "mom",
+  "dashboards",
+];
 
 /** Upload a data-URL photo to Supabase Storage bucket `rfi-photos` and return a signed/public path */
 export async function uploadAttachmentToStorage(
@@ -45,17 +67,19 @@ export async function uploadAttachmentToStorage(
   }
 }
 
-export async function fetchAllAppDataFromSupabase(): Promise<{
-  orgs: Organization[];
-  people: CompanyPerson[];
-  projects: Project[];
-  projectMembers: ProjectMember[];
-  wbsNodes: WbsNode[];
-  templates: ChecklistTemplate[];
-  inviteCodes: InviteCode[];
-  rfis: RfiRecord[];
-  delegations: Delegation[];
-} | null> {
+export async function fetchAllAppDataFromSupabase(): Promise<
+  ({
+    orgs: Organization[];
+    people: CompanyPerson[];
+    projects: Project[];
+    projectMembers: ProjectMember[];
+    wbsNodes: WbsNode[];
+    templates: ChecklistTemplate[];
+    inviteCodes: InviteCode[];
+    rfis: RfiRecord[];
+    delegations: Delegation[];
+  } & SuiteModuleData) | null
+> {
   const supabase = getSupabaseClient();
   if (!supabase) return null;
 
@@ -117,12 +141,14 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
     clientName: p.client_name,
     location: p.location,
     currency: p.currency,
+    projectType: p.project_type ?? "commercial",
     scheduleType: p.schedule_type,
     wbsMode: p.wbs_mode ?? "hybrid",
     startDate: p.start_date,
     endDate: p.end_date,
     pmName: p.pm_name,
     modules: p.modules ?? ["Design", "Execution", "Quality", "Safety"],
+    enabledModules: p.enabled_modules ?? ALL_MODULES,
     slaConfig: p.sla_config ?? {
       assignmentHours: 4,
       reviewHours: 24,
@@ -196,6 +222,11 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
     list.push({
       revisionNo: r.revision_no,
       status: r.status,
+      rfiType: r.rfi_type ?? "Inspection",
+      costOrTimeImpact: Boolean(r.cost_or_time_impact),
+      linkedHindranceId: r.linked_hindrance_id ?? undefined,
+      linkedItemId: r.linked_item_id ?? undefined,
+      extraData: r.extra_data ?? {},
       wbsNodeId: r.wbs_node_id ?? undefined,
       wbsPath: r.wbs_path ?? undefined,
       tower: r.tower,
@@ -282,6 +313,8 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
     endDate: d.end_date,
   }));
 
+  const suiteData = await fetchSuiteModuleDataFromSupabase();
+
   return {
     orgs,
     people,
@@ -292,6 +325,7 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
     inviteCodes,
     rfis,
     delegations,
+    ...suiteData,
   };
 }
 
@@ -319,50 +353,67 @@ export async function syncRfiRecordToSupabase(rfi: RfiRecord): Promise<void> {
   }
 
   for (const rev of rfi.revisions) {
-    const { error: revErr } = await supabase.from("rfi_revisions").upsert(
-      {
-        rfi_id: rfi.id,
-        revision_no: rev.revisionNo,
-        status: rev.status,
-        wbs_node_id: rev.wbsNodeId ?? null,
-        wbs_path: rev.wbsPath ?? null,
-        tower: rev.tower,
-        floor: rev.floor ?? "",
-        sub_location: rev.subLocation,
-        element: rev.element,
-        discipline: rev.discipline,
-        template_id: rev.templateId,
-        activity_name: rev.activityName,
-        point_type: rev.pointType,
-        work_description: rev.workDescription,
-        drawing_number: rev.drawingNumber,
-        requested_inspection_at: rev.requestedInspectionAt,
-        site_contact_name: rev.siteContactName,
-        site_contact_phone: rev.siteContactPhone,
-        meeting_point: rev.meetingPoint ?? null,
-        self_checked_by: rev.selfCheckedBy,
-        declaration_accepted: rev.declarationAccepted,
-        prerequisite_rfi_number: rev.prerequisiteRfiNumber ?? null,
-        checklist_answers: rev.checklistAnswers,
-        attachments: rev.attachments,
-        qc_attachments: rev.qcAttachments ?? [],
-        resubmission_response: rev.resubmissionResponse ?? null,
-        summary_of_changes: rev.summaryOfChanges ?? null,
-        submitted_at: rev.submittedAt ?? null,
-        assigned_at: rev.assignedAt ?? null,
-        review_started_at: rev.reviewStartedAt ?? null,
-        decided_at: rev.decidedAt ?? null,
-        decided_by: rev.decidedBy ?? null,
-        decision: rev.decision ?? null,
-        official_remarks: rev.officialRemarks ?? null,
-        withdrawal_reason: rev.withdrawalReason ?? null,
-        revoke_reason: rev.revokeReason ?? null,
-        is_locked: rev.isLocked,
-      },
-      { onConflict: "rfi_id,revision_no" }
-    );
+    const baseRow = {
+      rfi_id: rfi.id,
+      revision_no: rev.revisionNo,
+      status: rev.status,
+      wbs_node_id: rev.wbsNodeId ?? null,
+      wbs_path: rev.wbsPath ?? null,
+      tower: rev.tower,
+      floor: rev.floor ?? "",
+      sub_location: rev.subLocation,
+      element: rev.element,
+      discipline: rev.discipline,
+      template_id: rev.templateId,
+      activity_name: rev.activityName,
+      point_type: rev.pointType,
+      work_description: rev.workDescription,
+      drawing_number: rev.drawingNumber,
+      requested_inspection_at: rev.requestedInspectionAt,
+      site_contact_name: rev.siteContactName,
+      site_contact_phone: rev.siteContactPhone,
+      meeting_point: rev.meetingPoint ?? null,
+      self_checked_by: rev.selfCheckedBy,
+      declaration_accepted: rev.declarationAccepted,
+      prerequisite_rfi_number: rev.prerequisiteRfiNumber ?? null,
+      checklist_answers: rev.checklistAnswers,
+      attachments: rev.attachments,
+      qc_attachments: rev.qcAttachments ?? [],
+      resubmission_response: rev.resubmissionResponse ?? null,
+      summary_of_changes: rev.summaryOfChanges ?? null,
+      submitted_at: rev.submittedAt ?? null,
+      assigned_at: rev.assignedAt ?? null,
+      review_started_at: rev.reviewStartedAt ?? null,
+      decided_at: rev.decidedAt ?? null,
+      decided_by: rev.decidedBy ?? null,
+      decision: rev.decision ?? null,
+      official_remarks: rev.officialRemarks ?? null,
+      withdrawal_reason: rev.withdrawalReason ?? null,
+      revoke_reason: rev.revokeReason ?? null,
+      is_locked: rev.isLocked,
+    };
+
+    const extendedRow = {
+      ...baseRow,
+      rfi_type: rev.rfiType ?? "Inspection",
+      cost_or_time_impact: Boolean(rev.costOrTimeImpact),
+      linked_hindrance_id: rev.linkedHindranceId ?? null,
+      linked_item_id: rev.linkedItemId ?? null,
+      extra_data: rev.extraData ?? {},
+    };
+
+    const { error: revErr } = await supabase
+      .from("rfi_revisions")
+      .upsert(extendedRow, { onConflict: "rfi_id,revision_no" });
+
     if (revErr) {
-      console.error("Supabase rfi_revisions upsert error:", revErr.message);
+      // Fallback for pre-migration 003 live schemas so existing RFI sync never breaks
+      const { error: fallbackErr } = await supabase
+        .from("rfi_revisions")
+        .upsert(baseRow, { onConflict: "rfi_id,revision_no" });
+      if (fallbackErr) {
+        console.error("Supabase rfi_revisions upsert error:", fallbackErr.message);
+      }
     }
   }
 }

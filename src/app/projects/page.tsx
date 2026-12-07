@@ -15,6 +15,11 @@ import {
 import { WebShell } from "@/components/WebShell";
 import { useApp } from "@/lib/store/AppContext";
 import { ScheduleTemplateType, WbsMode } from "@/lib/types";
+import {
+  PROJECT_TYPE_LABELS,
+  PROJECT_TYPE_SUBTITLES,
+  ProjectType,
+} from "@/lib/modules/types";
 
 const WBS_MODE_LABELS: Record<WbsMode, string> = {
   hybrid: "Hybrid WBS (Sync + Async)",
@@ -32,8 +37,10 @@ export default function ProjectsPage() {
   const [clientName, setClientName] = useState("");
   const [location, setLocation] = useState("");
   const [currency, setCurrency] = useState<"INR" | "USD">("INR");
+  const [projectType, setProjectType] = useState<ProjectType>("commercial");
   const [scheduleType, setScheduleType] = useState<ScheduleTemplateType>("Blank WBS");
   const [wbsMode, setWbsMode] = useState<WbsMode>("hybrid");
+  const [seedFromCatalog, setSeedFromCatalog] = useState(true);
   const [startDate, setStartDate] = useState("2026-12-03");
   const [endDate, setEndDate] = useState("2028-03-31");
 
@@ -63,8 +70,10 @@ export default function ProjectsPage() {
       clientName: clientName.trim() || "Client",
       location: location.trim() || "Site",
       currency,
+      projectType,
       scheduleType,
       wbsMode,
+      seedWbsFromCatalog: seedFromCatalog,
       startDate,
       endDate,
     });
@@ -119,7 +128,10 @@ export default function ProjectsPage() {
                   <span className="font-mono-tabular text-xs font-semibold px-2 py-0.5 rounded-[4px] bg-[#F2F4F6] border border-[#C4C5D7] text-[#191C1E]">
                     {p.code}
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-bold bg-[#99EFE5]/40 text-[#006A63]">
+                      {PROJECT_TYPE_LABELS[p.projectType ?? "commercial"]}
+                    </span>
                     <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-bold bg-[#E0F2FE] text-[#0369A1]">
                       {WBS_MODE_LABELS[p.wbsMode ?? "hybrid"]}
                     </span>
@@ -214,6 +226,22 @@ export default function ProjectsPage() {
               </button>
             </div>
             <form onSubmit={handleCreate} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-[#434655] mb-1">
+                  Project Type (Drives Module Fields &amp; Items Catalog)
+                </label>
+                <select
+                  value={projectType}
+                  onChange={(e) => setProjectType(e.target.value as ProjectType)}
+                  className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-[#FFFFFF]"
+                >
+                  {(Object.keys(PROJECT_TYPE_LABELS) as ProjectType[]).map((pt) => (
+                    <option key={pt} value={pt}>
+                      {PROJECT_TYPE_LABELS[pt]} — {PROJECT_TYPE_SUBTITLES[pt]}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-[#434655] mb-1">
@@ -242,6 +270,22 @@ export default function ProjectsPage() {
                   />
                 </div>
               </div>
+              <div>
+                <label className="block text-xs font-bold text-[#434655] mb-1">
+                  Project Type (Drives Module Fields &amp; Items Catalog)
+                </label>
+                <select
+                  value={projectType}
+                  onChange={(e) => setProjectType(e.target.value as ProjectType)}
+                  className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-[#FFFFFF]"
+                >
+                  {(Object.keys(PROJECT_TYPE_LABELS) as ProjectType[]).map((pt) => (
+                    <option key={pt} value={pt}>
+                      {PROJECT_TYPE_LABELS[pt]} — {PROJECT_TYPE_SUBTITLES[pt]}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-[#434655] mb-1">
@@ -267,6 +311,22 @@ export default function ProjectsPage() {
                     className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
                   />
                 </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#434655] mb-1">
+                  Project Type (Drives Module Fields &amp; Items Catalog)
+                </label>
+                <select
+                  value={projectType}
+                  onChange={(e) => setProjectType(e.target.value as ProjectType)}
+                  className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-[#FFFFFF]"
+                >
+                  {(Object.keys(PROJECT_TYPE_LABELS) as ProjectType[]).map((pt) => (
+                    <option key={pt} value={pt}>
+                      {PROJECT_TYPE_LABELS[pt]} — {PROJECT_TYPE_SUBTITLES[pt]}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -314,6 +374,32 @@ export default function ProjectsPage() {
                   <option value="hybrid">Hybrid — Synchronous Parallel &amp; Asymmetric Depths</option>
                   <option value="synchronous">Synchronous — Parallel Uniform Workstreams</option>
                   <option value="asynchronous">Asynchronous (Asymmetric) — Variable Depth (L1–L6)</option>
+                </select>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-[#191C1E] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={seedFromCatalog}
+                  onChange={(e) => setSeedFromCatalog(e.target.checked)}
+                />
+                <span>
+                  Auto-seed WBS from <strong>{PROJECT_TYPE_LABELS[projectType]}</strong> Master Items &amp; Sub-Items catalog
+                </span>
+              </label>
+              <div>
+                <label className="block text-xs font-bold text-[#434655] mb-1">
+                  Project Type (Drives Module Fields &amp; Items Catalog)
+                </label>
+                <select
+                  value={projectType}
+                  onChange={(e) => setProjectType(e.target.value as ProjectType)}
+                  className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-[#FFFFFF]"
+                >
+                  {(Object.keys(PROJECT_TYPE_LABELS) as ProjectType[]).map((pt) => (
+                    <option key={pt} value={pt}>
+                      {PROJECT_TYPE_LABELS[pt]} — {PROJECT_TYPE_SUBTITLES[pt]}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div className="grid grid-cols-2 gap-3">

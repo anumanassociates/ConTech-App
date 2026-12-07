@@ -1,4 +1,6 @@
-export type OrgType = "contractor" | "qc_team";
+import { ModuleKey, ProjectType } from "./modules/types";
+
+export type OrgType = "contractor" | "qc_team" | "client";
 
 export type UserRole =
   | "contractor_engineer"
@@ -6,7 +8,15 @@ export type UserRole =
   | "qc_inspector"
   | "pm_qc"
   | "pm_contractor"
+  | "client"
   | "admin";
+
+export type RfiType =
+  | "Inspection"
+  | "Material approval"
+  | "Technical query"
+  | "Drawing clarification"
+  | "Change";
 
 export type RfiStatus =
   | "Draft"
@@ -98,12 +108,14 @@ export interface Project {
   clientName: string;
   location: string;
   currency: "INR" | "USD";
+  projectType: ProjectType;
   scheduleType: ScheduleTemplateType;
   wbsMode: WbsMode;
   startDate: string;
   endDate: string;
   pmName: string;
   modules: ("Design" | "Execution" | "Daily Log" | "Quality" | "Safety")[];
+  enabledModules: ModuleKey[];
   slaConfig: SlaConfig;
 }
 
@@ -190,6 +202,11 @@ export interface RfiAuditEvent {
 export interface RfiRevision {
   revisionNo: number;
   status: RfiStatus;
+  rfiType?: RfiType;
+  costOrTimeImpact?: boolean;
+  linkedHindranceId?: string;
+  linkedItemId?: string;
+  extraData?: Record<string, string | number | boolean>;
   wbsNodeId?: string;
   wbsPath?: string;
   tower: string;

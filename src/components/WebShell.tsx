@@ -4,20 +4,32 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  AlertOctagon,
   Bell,
   Building2,
+  CalendarClock,
+  Camera,
   CheckSquare,
   ChevronLeft,
+  ClipboardCheck,
+  FileSpreadsheet,
+  FileText,
   FolderKanban,
+  HardHat,
   LayoutDashboard,
   LogOut,
+  MessageSquareText,
+  ReceiptIndianRupee,
+  ScrollText,
   Settings,
   SlidersHorizontal,
   Smartphone,
   UserCheck,
+  Users,
   ArrowLeftRight,
 } from "lucide-react";
 import { useApp } from "@/lib/store/AppContext";
+import { PROJECT_TYPE_LABELS } from "@/lib/modules/types";
 
 export function WebShell({
   projectId,
@@ -322,10 +334,15 @@ export function WebShell({
               </Link>
 
               <div className="p-3 rounded-[6px] bg-[#F2F4F6] border border-[#C4C5D7]">
-                <div className="font-mono-tabular text-[11px] text-[#747686]">
-                  {project.code}
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-mono-tabular text-[11px] text-[#747686]">
+                    {project.code}
+                  </span>
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#E0E1F4] text-[#0037B0]">
+                    {PROJECT_TYPE_LABELS[project.projectType ?? "commercial"].replace(" Project", "")}
+                  </span>
                 </div>
-                <div className="font-headline font-bold text-sm text-[#191C1E] truncate">
+                <div className="font-headline font-bold text-sm text-[#191C1E] truncate mt-0.5">
                   {project.name}
                 </div>
                 <div className="text-xs text-[#434655] mt-0.5">{project.location}</div>
@@ -346,50 +363,201 @@ export function WebShell({
                 <Link
                   href={`/projects/${project.id}/site-data`}
                   className={`flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-sm font-bold ${
-                    pathname.includes("/site-data") || pathname.includes("/quality")
+                    pathname.endsWith("/site-data")
                       ? "bg-[#E0E1F4] text-[#0037B0]"
                       : "text-[#434655] hover:bg-[#F2F4F6]"
                   }`}
                 >
                   <FolderKanban className="w-4 h-4" />
-                  Site Data
+                  Site Data (14 Modules)
                 </Link>
-                <Link
-                  href={`/projects/${project.id}/quality/rfi`}
-                  className={`flex items-center gap-2.5 pl-9 pr-3 py-1.5 rounded-[6px] text-xs font-bold ${
-                    pathname.endsWith("/quality/rfi")
-                      ? "bg-[#F2F4F6] text-[#0037B0]"
-                      : "text-[#434655] hover:bg-[#F2F4F6]"
-                  }`}
-                >
-                  <Building2 className="w-3.5 h-3.5" />
-                  Quality &gt; RFIs
-                </Link>
-                {(currentUser?.role === "qc_lead" ||
-                  currentUser?.role === "pm_qc" ||
-                  currentUser?.role === "admin") && (
+
+                <div className="pt-1 space-y-0.5">
+                  <div className="px-3 pt-1 text-[10px] font-bold uppercase tracking-wider text-[#747686]">
+                    Quality &amp; Field
+                  </div>
                   <Link
-                    href={`/projects/${project.id}/quality/queue`}
-                    className={`flex items-center gap-2.5 pl-9 pr-3 py-1.5 rounded-[6px] text-xs font-bold ${
-                      pathname.includes("/quality/queue")
-                        ? "bg-[#F2F4F6] text-[#0037B0]"
+                    href={`/projects/${project.id}/quality/rfi`}
+                    className={`flex items-center gap-2 pl-6 pr-3 py-1.5 rounded-[6px] text-xs font-bold ${
+                      pathname.includes("/quality/rfi")
+                        ? "bg-[#E0E1F4] text-[#0037B0]"
                         : "text-[#434655] hover:bg-[#F2F4F6]"
                     }`}
                   >
-                    <UserCheck className="w-3.5 h-3.5" />
-                    QC Lead Queue
+                    <Building2 className="w-3.5 h-3.5" />
+                    1. RFI&apos;s
                   </Link>
-                )}
+                  {(currentUser?.role === "qc_lead" ||
+                    currentUser?.role === "pm_qc" ||
+                    currentUser?.role === "admin") && (
+                    <Link
+                      href={`/projects/${project.id}/quality/queue`}
+                      className={`flex items-center gap-2 pl-8 pr-3 py-1 rounded-[6px] text-[11px] font-bold ${
+                        pathname.includes("/quality/queue")
+                          ? "bg-[#F2F4F6] text-[#0037B0]"
+                          : "text-[#747686] hover:bg-[#F2F4F6]"
+                      }`}
+                    >
+                      <UserCheck className="w-3 h-3" />
+                      QC Lead Queue
+                    </Link>
+                  )}
+                  <Link
+                    href={`/projects/${project.id}/photos`}
+                    className={`flex items-center gap-2 pl-6 pr-3 py-1.5 rounded-[6px] text-xs font-bold ${
+                      pathname.includes("/photos")
+                        ? "bg-[#E0E1F4] text-[#0037B0]"
+                        : "text-[#434655] hover:bg-[#F2F4F6]"
+                    }`}
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    2. Site Photographs
+                  </Link>
+                  <Link
+                    href={`/projects/${project.id}/documents`}
+                    className={`flex items-center gap-2 pl-6 pr-3 py-1.5 rounded-[6px] text-xs font-bold ${
+                      pathname.includes("/documents")
+                        ? "bg-[#E0E1F4] text-[#0037B0]"
+                        : "text-[#434655] hover:bg-[#F2F4F6]"
+                    }`}
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    3. Document Mgmt
+                  </Link>
+                  <Link
+                    href={`/projects/${project.id}/safety`}
+                    className={`flex items-center gap-2 pl-6 pr-3 py-1.5 rounded-[6px] text-xs font-bold ${
+                      pathname.includes("/safety")
+                        ? "bg-[#E0E1F4] text-[#0037B0]"
+                        : "text-[#434655] hover:bg-[#F2F4F6]"
+                    }`}
+                  >
+                    <HardHat className="w-3.5 h-3.5" />
+                    4. Safety Checks
+                  </Link>
+                  <Link
+                    href={`/projects/${project.id}/quality/checks`}
+                    className={`flex items-center gap-2 pl-6 pr-3 py-1.5 rounded-[6px] text-xs font-bold ${
+                      pathname.includes("/quality/checks")
+                        ? "bg-[#E0E1F4] text-[#0037B0]"
+                        : "text-[#434655] hover:bg-[#F2F4F6]"
+                    }`}
+                  >
+                    <ClipboardCheck className="w-3.5 h-3.5" />
+                    6. Quality Check
+                  </Link>
+
+                  <div className="px-3 pt-2 text-[10px] font-bold uppercase tracking-wider text-[#747686]">
+                    Daily &amp; Logs
+                  </div>
+                  <Link
+                    href={`/projects/${project.id}/dpr`}
+                    className={`flex items-center gap-2 pl-6 pr-3 py-1.5 rounded-[6px] text-xs font-bold ${
+                      pathname.includes("/dpr")
+                        ? "bg-[#E0E1F4] text-[#0037B0]"
+                        : "text-[#434655] hover:bg-[#F2F4F6]"
+                    }`}
+                  >
+                    <ScrollText className="w-3.5 h-3.5" />
+                    8. DPR (Daily)
+                  </Link>
+                  <Link
+                    href={`/projects/${project.id}/hindrances`}
+                    className={`flex items-center gap-2 pl-6 pr-3 py-1.5 rounded-[6px] text-xs font-bold ${
+                      pathname.includes("/hindrances")
+                        ? "bg-[#E0E1F4] text-[#0037B0]"
+                        : "text-[#434655] hover:bg-[#F2F4F6]"
+                    }`}
+                  >
+                    <AlertOctagon className="w-3.5 h-3.5" />
+                    10. Hindrances
+                  </Link>
+                  <Link
+                    href={`/projects/${project.id}/manpower`}
+                    className={`flex items-center gap-2 pl-6 pr-3 py-1.5 rounded-[6px] text-xs font-bold ${
+                      pathname.includes("/manpower")
+                        ? "bg-[#E0E1F4] text-[#0037B0]"
+                        : "text-[#434655] hover:bg-[#F2F4F6]"
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    11. Manpower Report
+                  </Link>
+
+                  <div className="px-3 pt-2 text-[10px] font-bold uppercase tracking-wider text-[#747686]">
+                    Commercial &amp; Plan
+                  </div>
+                  <Link
+                    href={`/projects/${project.id}/contracts`}
+                    className={`flex items-center gap-2 pl-6 pr-3 py-1.5 rounded-[6px] text-xs font-bold ${
+                      pathname.includes("/contracts")
+                        ? "bg-[#E0E1F4] text-[#0037B0]"
+                        : "text-[#434655] hover:bg-[#F2F4F6]"
+                    }`}
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    5. Contracts (BOQ)
+                  </Link>
+                  <Link
+                    href={`/projects/${project.id}/ipc`}
+                    className={`flex items-center gap-2 pl-6 pr-3 py-1.5 rounded-[6px] text-xs font-bold ${
+                      pathname.includes("/ipc")
+                        ? "bg-[#E0E1F4] text-[#0037B0]"
+                        : "text-[#434655] hover:bg-[#F2F4F6]"
+                    }`}
+                  >
+                    <ReceiptIndianRupee className="w-3.5 h-3.5" />
+                    7. IPC (Bills)
+                  </Link>
+                  <Link
+                    href={`/projects/${project.id}/schedule`}
+                    className={`flex items-center gap-2 pl-6 pr-3 py-1.5 rounded-[6px] text-xs font-bold ${
+                      pathname.includes("/schedule")
+                        ? "bg-[#E0E1F4] text-[#0037B0]"
+                        : "text-[#434655] hover:bg-[#F2F4F6]"
+                    }`}
+                  >
+                    <CalendarClock className="w-3.5 h-3.5" />
+                    12. Schedule
+                  </Link>
+
+                  <div className="px-3 pt-2 text-[10px] font-bold uppercase tracking-wider text-[#747686]">
+                    Governance
+                  </div>
+                  <Link
+                    href={`/projects/${project.id}/mpr`}
+                    className={`flex items-center gap-2 pl-6 pr-3 py-1.5 rounded-[6px] text-xs font-bold ${
+                      pathname.includes("/mpr")
+                        ? "bg-[#E0E1F4] text-[#0037B0]"
+                        : "text-[#434655] hover:bg-[#F2F4F6]"
+                    }`}
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    9. MPR (Monthly)
+                  </Link>
+                  <Link
+                    href={`/projects/${project.id}/mom`}
+                    className={`flex items-center gap-2 pl-6 pr-3 py-1.5 rounded-[6px] text-xs font-bold ${
+                      pathname.includes("/mom")
+                        ? "bg-[#E0E1F4] text-[#0037B0]"
+                        : "text-[#434655] hover:bg-[#F2F4F6]"
+                    }`}
+                  >
+                    <MessageSquareText className="w-3.5 h-3.5" />
+                    13. MOM
+                  </Link>
+                </div>
+
                 <Link
                   href={`/projects/${project.id}/dashboard`}
-                  className={`flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-sm font-bold ${
+                  className={`flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-sm font-bold mt-2 ${
                     pathname.includes("/dashboard")
                       ? "bg-[#E0E1F4] text-[#0037B0]"
                       : "text-[#434655] hover:bg-[#F2F4F6]"
                   }`}
                 >
                   <LayoutDashboard className="w-4 h-4" />
-                  Dashboard
+                  14. Dashboards
                 </Link>
 
                 {currentUser?.role === "qc_lead" && (

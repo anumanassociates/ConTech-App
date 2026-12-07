@@ -20,6 +20,33 @@ import {
   WbsNode,
 } from "../types";
 import {
+  ContractBoqItem,
+  DprEntryRecord,
+  HindranceRecord,
+  IpcBillRecord,
+  ManpowerLogRecord,
+  ModuleKey,
+  MomMeetingRecord,
+  MprReportRecord,
+  ProjectDocumentRecord,
+  ProjectItemRecord,
+  ProjectType,
+  QualityCheckRecord,
+  SafetyRecord,
+  ScheduleActivityRecord,
+  SitePhotoRecord,
+} from "../modules/types";
+import {
+  buildWbsNodesFromCatalog,
+  getCatalogItemsByProjectType,
+} from "../modules/itemsCatalog";
+import {
+  compileMonthlyMprFromProjectData,
+  computeBoqAmount,
+  computeIpcMetrics,
+  computeManDays,
+} from "../modules/calculations";
+import {
   buildTemplateWbsNodes,
   computeNextWbsMetadata,
   getWbsChildren,
@@ -39,6 +66,22 @@ import {
   uploadAttachmentToStorage,
   upsertWbsNodesToSupabase,
 } from "../supabase/repository";
+import { upsertSuiteRow } from "../supabase/modulesRepository";
+import {
+  SEED_CONTRACTS_BOQ,
+  SEED_DPR_ENTRIES,
+  SEED_HINDRANCES,
+  SEED_IPC_BILLS,
+  SEED_MANPOWER_LOGS,
+  SEED_MOMS,
+  SEED_MPR_REPORTS,
+  SEED_PROJECT_DOCUMENTS,
+  SEED_PROJECT_ITEMS,
+  SEED_QUALITY_CHECKS,
+  SEED_SAFETY_RECORDS,
+  SEED_SCHEDULE_ACTIVITIES,
+  SEED_SITE_PHOTOS,
+} from "./seedModules";
 import {
   SEED_DELEGATIONS,
   SEED_INVITE_CODES,
@@ -61,6 +104,19 @@ interface AppState {
   inviteCodes: InviteCode[];
   rfis: RfiRecord[];
   delegations: Delegation[];
+  projectItems: ProjectItemRecord[];
+  sitePhotos: SitePhotoRecord[];
+  projectDocuments: ProjectDocumentRecord[];
+  safetyRecords: SafetyRecord[];
+  contractsBoq: ContractBoqItem[];
+  qualityChecks: QualityCheckRecord[];
+  ipcBills: IpcBillRecord[];
+  dprEntries: DprEntryRecord[];
+  mprReports: MprReportRecord[];
+  hindrances: HindranceRecord[];
+  manpowerLogs: ManpowerLogRecord[];
+  scheduleActivities: ScheduleActivityRecord[];
+  momMeetings: MomMeetingRecord[];
   currentUserId: string | null;
 }
 
@@ -81,8 +137,14 @@ interface AppContextValue extends AppState {
   signOut: () => Promise<void>;
   resetPassword: (email: string) => Promise<{ ok: boolean; error?: string }>;
   createProject: (
-    p: Omit<Project, "id" | "modules" | "slaConfig" | "pmName" | "wbsMode"> & {
+    p: Omit<
+      Project,
+      "id" | "modules" | "slaConfig" | "pmName" | "wbsMode" | "projectType" | "enabledModules"
+    > & {
       wbsMode?: WbsMode;
+      projectType?: ProjectType;
+      enabledModules?: ModuleKey[];
+      seedWbsFromCatalog?: boolean;
     }
   ) => Project;
   deleteProject: (projectId: string) => void;
@@ -133,13 +195,54 @@ interface AppContextValue extends AppState {
   revokeRfi: (rfiId: string, reason: string) => { ok: boolean; error?: string };
   addDelegation: (d: Omit<Delegation, "id">) => void;
   updateProjectSla: (projectId: string, slaConfig: Project["slaConfig"]) => void;
+  addSitePhoto: (photo: Omit<SitePhotoRecord, "id">) => SitePhotoRecord;
+  addProjectDocument: (doc: Omit<ProjectDocumentRecord, "id">) => ProjectDocumentRecord;
+  reviewProjectDocument: (docId: string, reviewCode: "A" | "B" | "C" | "D", status: ProjectDocumentRecord["status"]) => void;
+  addSafetyRecord: (rec: Omit<SafetyRecord, "id">) => SafetyRecord;
+  updateSafetyStatus: (id: string, status: SafetyRecord["status"]) => void;
+  addContractBoqItem: (item: Omit<ContractBoqItem, "id" | "amount">) => ContractBoqItem;
+  addQualityCheck: (qc: Omit<QualityCheckRecord, "id">) => QualityCheckRecord;
+  closeQualityNcr: (id: string, closureDate: string, correctiveAction?: string) => void;
+  addIpcBill: (ipc: Omit<IpcBillRecord, "id" | "cumulativeQty" | "amount" | "netPayableAmount" | "cumulativeBilledPct">) => IpcBillRecord;
+  advanceIpcStatus: (id: string, status: IpcBillRecord["status"], utrNumber?: string) => void;
+  addDprEntry: (dpr: Omit<DprEntryRecord, "id">) => DprEntryRecord;
+  verifyDprEntry: (id: string) => void;
+  compileMonthlyMpr: (projectId: string, reportingMonth: string) => MprReportRecord;
+  updateMprReport: (id: string, patch: Partial<MprReportRecord>) => void;
+  addHindrance: (h: Omit<HindranceRecord, "id">) => HindranceRecord;
+  updateHindranceStatus: (id: string, status: HindranceRecord["status"], resolutionDate?: string) => void;
+  addManpowerLog: (mp: Omit<ManpowerLogRecord, "id" | "manDays">) => ManpowerLogRecord;
+  addScheduleActivity: (act: Omit<ScheduleActivityRecord, "id">) => ScheduleActivityRecord;
+  updateScheduleProgress: (id: string, actualPct: number) => void;
+  addMomMeeting: (mom: Omit<MomMeetingRecord, "id">) => MomMeetingRecord;
+  toggleMomActionStatus: (momId: string, actionId: string) => void;
+  seedProjectWbsFromCatalog: (projectId: string) => number;
   resetDemoData: () => void;
 }
+
+const DEFAULT_ENABLED_MODULES: ModuleKey[] = [
+  "rfi",
+  "photos",
+  "documents",
+  "safety",
+  "contracts",
+  "quality",
+  "ipc",
+  "dpr",
+  "mpr",
+  "hindrances",
+  "manpower",
+  "schedule",
+  "mom",
+  "dashboards",
+];
 
 function normalizeAppState(raw: AppState): AppState {
   const projects = (raw.projects ?? []).map((p) => ({
     ...p,
+    projectType: p.projectType ?? "commercial",
     wbsMode: p.wbsMode ?? "hybrid",
+    enabledModules: p.enabledModules ?? [...DEFAULT_ENABLED_MODULES],
   }));
   const rawNodes = raw.wbsNodes ?? [];
   const byId = new Map(rawNodes.map((n) => [n.id, n]));
@@ -164,7 +267,24 @@ function normalizeAppState(raw: AppState): AppState {
       sortOrder: typeof n.sortOrder === "number" ? n.sortOrder : idx + 1,
     };
   });
-  return { ...raw, projects, wbsNodes };
+  return {
+    ...raw,
+    projects,
+    wbsNodes,
+    projectItems: raw.projectItems ?? SEED_PROJECT_ITEMS,
+    sitePhotos: raw.sitePhotos ?? SEED_SITE_PHOTOS,
+    projectDocuments: raw.projectDocuments ?? SEED_PROJECT_DOCUMENTS,
+    safetyRecords: raw.safetyRecords ?? SEED_SAFETY_RECORDS,
+    contractsBoq: raw.contractsBoq ?? SEED_CONTRACTS_BOQ,
+    qualityChecks: raw.qualityChecks ?? SEED_QUALITY_CHECKS,
+    ipcBills: raw.ipcBills ?? SEED_IPC_BILLS,
+    dprEntries: raw.dprEntries ?? SEED_DPR_ENTRIES,
+    mprReports: raw.mprReports ?? SEED_MPR_REPORTS,
+    hindrances: raw.hindrances ?? SEED_HINDRANCES,
+    manpowerLogs: raw.manpowerLogs ?? SEED_MANPOWER_LOGS,
+    scheduleActivities: raw.scheduleActivities ?? SEED_SCHEDULE_ACTIVITIES,
+    momMeetings: raw.momMeetings ?? SEED_MOMS,
+  };
 }
 
 const STORAGE_KEY = "anuman_sitecheck_state_v1";
@@ -192,6 +312,19 @@ const initialState: AppState = {
   inviteCodes: cloudMode ? [] : SEED_INVITE_CODES,
   rfis: cloudMode ? [] : SEED_RFIS,
   delegations: cloudMode ? [] : SEED_DELEGATIONS,
+  projectItems: cloudMode ? [] : SEED_PROJECT_ITEMS,
+  sitePhotos: cloudMode ? [] : SEED_SITE_PHOTOS,
+  projectDocuments: cloudMode ? [] : SEED_PROJECT_DOCUMENTS,
+  safetyRecords: cloudMode ? [] : SEED_SAFETY_RECORDS,
+  contractsBoq: cloudMode ? [] : SEED_CONTRACTS_BOQ,
+  qualityChecks: cloudMode ? [] : SEED_QUALITY_CHECKS,
+  ipcBills: cloudMode ? [] : SEED_IPC_BILLS,
+  dprEntries: cloudMode ? [] : SEED_DPR_ENTRIES,
+  mprReports: cloudMode ? [] : SEED_MPR_REPORTS,
+  hindrances: cloudMode ? [] : SEED_HINDRANCES,
+  manpowerLogs: cloudMode ? [] : SEED_MANPOWER_LOGS,
+  scheduleActivities: cloudMode ? [] : SEED_SCHEDULE_ACTIVITIES,
+  momMeetings: cloudMode ? [] : SEED_MOMS,
   currentUserId: cloudMode ? null : "usr-sarah",
 };
 
@@ -511,12 +644,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const createProject: AppContextValue["createProject"] = (p) => {
     const projId = newUuid();
+    const projectType = p.projectType ?? "commercial";
     const proj: Project = {
-      ...p,
+      code: p.code,
+      name: p.name,
+      clientName: p.clientName,
+      location: p.location,
+      currency: p.currency,
+      scheduleType: p.scheduleType,
+      startDate: p.startDate,
+      endDate: p.endDate,
+      projectType,
       wbsMode: p.wbsMode ?? "hybrid",
       id: projId,
       pmName: currentUser ? `${currentUser.firstName} ${currentUser.lastName}` : "Siddharth Deore",
       modules: ["Design", "Execution", "Daily Log", "Quality", "Safety"],
+      enabledModules: p.enabledModules ?? [...DEFAULT_ENABLED_MODULES],
       slaConfig: {
         assignmentHours: 4,
         reviewHours: 24,
@@ -524,11 +667,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         noticePeriodHours: 24,
       },
     };
-    const templateNodes = buildTemplateWbsNodes(proj.id, proj.scheduleType, newUuid);
+    const templateNodes = p.seedWbsFromCatalog
+      ? buildWbsNodesFromCatalog(proj.id, projectType, newUuid)
+      : buildTemplateWbsNodes(proj.id, proj.scheduleType, newUuid);
+    const catalogItems: ProjectItemRecord[] = getCatalogItemsByProjectType(projectType).map(
+      (item) => ({
+        id: newUuid(),
+        projectId: proj.id,
+        itemNo: item.itemNo,
+        itemName: item.itemName,
+        subItemNo: item.subItemNo,
+        subItemName: item.subItemName,
+        source: item.source,
+      })
+    );
     setState((s) => ({
       ...s,
       projects: [proj, ...s.projects],
       wbsNodes: [...s.wbsNodes, ...templateNodes],
+      projectItems: [...s.projectItems, ...catalogItems],
     }));
     const sb = getSupabaseClient();
     if (sb) {
@@ -541,17 +698,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           client_name: proj.clientName,
           location: proj.location,
           currency: proj.currency,
+          project_type: proj.projectType,
           schedule_type: proj.scheduleType,
           wbs_mode: proj.wbsMode,
           start_date: proj.startDate,
           end_date: proj.endDate,
           pm_name: proj.pmName,
           modules: proj.modules,
+          enabled_modules: proj.enabledModules,
           sla_config: proj.slaConfig,
         })
         .then(({ error }) => {
           if (!error && templateNodes.length > 0) {
             void upsertWbsNodesToSupabase(templateNodes);
+          }
+          if (!error && catalogItems.length > 0) {
+            void sb.from("project_items").insert(
+              catalogItems.map((ci) => ({
+                id: ci.id,
+                project_id: ci.projectId,
+                item_no: ci.itemNo,
+                item_name: ci.itemName,
+                sub_item_no: ci.subItemNo,
+                sub_item_name: ci.subItemName,
+                source: ci.source,
+              }))
+            );
           }
         });
     }
@@ -927,9 +1099,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const nowIso = new Date().toISOString();
     const targetId = existing ? existing.id : newUuid();
+    const projSlug = project.code.replace(/[^A-Z0-9]/gi, "").toUpperCase().slice(0, 6) || "PRJ";
+    const discSlug = (candidateRev.discipline || "CIV").replace(/[^A-Z]/gi, "").toUpperCase().slice(0, 3) || "CIV";
     const rfiNumber = existing
       ? existing.rfiNumber
-      : `RFI-${String(417 + state.rfis.length).padStart(4, "0")}`;
+      : `${projSlug}-${discSlug}-RFI-${String(417 + state.rfis.length).padStart(4, "0")}`;
 
     const evt = createAuditEvent({
       rfiId: targetId,
@@ -1311,6 +1485,731 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  // --- Modules 2-13 State & Supabase Actions ---
+  const addSitePhoto: AppContextValue["addSitePhoto"] = (photo) => {
+    const rec: SitePhotoRecord = { ...photo, id: newUuid() };
+    setState((s) => ({ ...s, sitePhotos: [rec, ...s.sitePhotos] }));
+    if (isSupabaseConfigured()) {
+      void upsertSuiteRow("site_photos", {
+        id: rec.id,
+        project_id: rec.projectId,
+        contractor_org_id: rec.contractorOrgId ?? null,
+        photo_code: rec.photoCode,
+        captured_at: rec.capturedAt,
+        gps_lat: rec.gpsLat ?? null,
+        gps_lng: rec.gpsLng ?? null,
+        location_text: rec.locationText,
+        wbs_node_id: rec.wbsNodeId ?? null,
+        wbs_path: rec.wbsPath,
+        stage: rec.stage,
+        category: rec.category,
+        caption: rec.caption,
+        taken_by: rec.takenBy,
+        linked_record_type: rec.linkedRecordType ?? null,
+        linked_record_ref: rec.linkedRecordRef ?? null,
+        is_video: rec.isVideo,
+        data_url: rec.dataUrl ?? null,
+        extra_data: rec.extraData,
+      });
+    }
+    return rec;
+  };
+
+  const addProjectDocument: AppContextValue["addProjectDocument"] = (doc) => {
+    const rec: ProjectDocumentRecord = { ...doc, id: newUuid() };
+    setState((s) => ({ ...s, projectDocuments: [rec, ...s.projectDocuments] }));
+    if (isSupabaseConfigured()) {
+      void upsertSuiteRow("project_documents", {
+        id: rec.id,
+        project_id: rec.projectId,
+        contractor_org_id: rec.contractorOrgId ?? null,
+        doc_no: rec.docNo,
+        title: rec.title,
+        category: rec.category,
+        discipline: rec.discipline,
+        revision_no: rec.revisionNo,
+        revision_date: rec.revisionDate ?? null,
+        status: rec.status,
+        submitted_by: rec.submittedBy,
+        submitted_at: rec.submittedAt ?? null,
+        transmittal_no: rec.transmittalNo ?? null,
+        review_due_date: rec.reviewDueDate ?? null,
+        review_code: rec.reviewCode ?? null,
+        reviewed_by: rec.reviewedBy ?? null,
+        reviewed_at: rec.reviewedAt ?? null,
+        validity_expiry_date: rec.validityExpiryDate ?? null,
+        linked_wbs_path: rec.linkedWbsPath ?? null,
+        linked_rfi_number: rec.linkedRfiNumber ?? null,
+        access_permission: rec.accessPermission,
+        file_name: rec.fileName ?? null,
+        extra_data: rec.extraData,
+      });
+    }
+    return rec;
+  };
+
+  const reviewProjectDocument: AppContextValue["reviewProjectDocument"] = (
+    docId,
+    reviewCode,
+    status
+  ) => {
+    const reviewer = currentUser ? `${currentUser.firstName} ${currentUser.lastName}` : "PMC";
+    const today = new Date().toISOString().slice(0, 10);
+    let updated: ProjectDocumentRecord | undefined;
+    setState((s) => ({
+      ...s,
+      projectDocuments: s.projectDocuments.map((d) => {
+        if (d.id !== docId) return d;
+        updated = { ...d, reviewCode, status, reviewedBy: reviewer, reviewedAt: today };
+        return updated;
+      }),
+    }));
+    if (updated && isSupabaseConfigured()) {
+      void upsertSuiteRow("project_documents", {
+        id: updated.id,
+        project_id: updated.projectId,
+        doc_no: updated.docNo,
+        title: updated.title,
+        category: updated.category,
+        review_code: reviewCode,
+        status,
+        reviewed_by: reviewer,
+        reviewed_at: today,
+      });
+    }
+  };
+
+  const addSafetyRecord: AppContextValue["addSafetyRecord"] = (recInput) => {
+    const rec: SafetyRecord = { ...recInput, id: newUuid() };
+    setState((s) => ({ ...s, safetyRecords: [rec, ...s.safetyRecords] }));
+    if (isSupabaseConfigured()) {
+      void upsertSuiteRow("safety_records", {
+        id: rec.id,
+        project_id: rec.projectId,
+        contractor_org_id: rec.contractorOrgId ?? null,
+        checklist_id: rec.checklistId,
+        record_date: rec.recordDate,
+        inspector_name: rec.inspectorName,
+        inspector_role: rec.inspectorRole,
+        location_text: rec.locationText,
+        wbs_path: rec.wbsPath ?? null,
+        checklist_type: rec.checklistType,
+        observation: rec.observation,
+        severity: rec.severity,
+        corrective_action: rec.correctiveAction,
+        responsible_person: rec.responsiblePerson,
+        target_close_date: rec.targetCloseDate ?? null,
+        status: rec.status,
+        ptw_no: rec.ptwNo ?? null,
+        tbt_topic: rec.tbtTopic ?? null,
+        tbt_attendees: rec.tbtAttendees ?? 0,
+        incident_summary: rec.incidentSummary ?? null,
+        man_hours: rec.manHours ?? 0,
+        lti_count: rec.ltiCount ?? 0,
+        first_aid_count: rec.firstAidCount ?? 0,
+        induction_summary: rec.inductionSummary ?? null,
+        equipment_fitness_summary: rec.equipmentFitnessSummary ?? null,
+        emergency_drill_summary: rec.emergencyDrillSummary ?? null,
+        extra_data: rec.extraData,
+      });
+    }
+    return rec;
+  };
+
+  const updateSafetyStatus: AppContextValue["updateSafetyStatus"] = (id, status) => {
+    let target: SafetyRecord | undefined;
+    setState((s) => ({
+      ...s,
+      safetyRecords: s.safetyRecords.map((r) => {
+        if (r.id !== id) return r;
+        target = { ...r, status };
+        return target;
+      }),
+    }));
+    if (target && isSupabaseConfigured()) {
+      void upsertSuiteRow("safety_records", {
+        id: target.id,
+        project_id: target.projectId,
+        checklist_id: target.checklistId,
+        status,
+      });
+    }
+  };
+
+  const addContractBoqItem: AppContextValue["addContractBoqItem"] = (itemInput) => {
+    const amount = computeBoqAmount(itemInput.contractQty, itemInput.rate);
+    const rec: ContractBoqItem = { ...itemInput, amount, id: newUuid() };
+    setState((s) => ({ ...s, contractsBoq: [...s.contractsBoq, rec] }));
+    if (isSupabaseConfigured()) {
+      void upsertSuiteRow("contracts_boq_items", {
+        id: rec.id,
+        project_id: rec.projectId,
+        contractor_org_id: rec.contractorOrgId ?? null,
+        contract_no: rec.contractNo,
+        contract_title: rec.contractTitle,
+        agreement_date: rec.agreementDate ?? null,
+        employer_name: rec.employerName,
+        pmc_name: rec.pmcName,
+        contractor_name: rec.contractorName,
+        contract_type: rec.contractType,
+        contract_value: rec.contractValue,
+        start_date: rec.startDate ?? null,
+        completion_date: rec.completionDate ?? null,
+        dlp_months: rec.dlpMonths ?? 12,
+        boq_item_no: rec.boqItemNo,
+        description: rec.description,
+        unit: rec.unit,
+        contract_qty: rec.contractQty,
+        rate: rec.rate,
+        amount: rec.amount,
+        revised_qty: rec.revisedQty ?? null,
+        variation_order_no: rec.variationOrderNo ?? null,
+        extra_item_summary: rec.extraItemSummary ?? null,
+        escalation_clause: rec.escalationClause ?? null,
+        advance_pct: rec.advancePct ?? 0,
+        retention_pct: rec.retentionPct ?? 5,
+        pbg_summary: rec.pbgSummary ?? null,
+        ld_clause: rec.ldClause ?? null,
+        subcontractor_summary: rec.subcontractorSummary ?? null,
+        eot_summary: rec.eotSummary ?? null,
+        extra_data: rec.extraData,
+      });
+    }
+    return rec;
+  };
+
+  const addQualityCheck: AppContextValue["addQualityCheck"] = (qcInput) => {
+    const rec: QualityCheckRecord = { ...qcInput, id: newUuid() };
+    setState((s) => ({ ...s, qualityChecks: [rec, ...s.qualityChecks] }));
+    if (isSupabaseConfigured()) {
+      void upsertSuiteRow("quality_checks", {
+        id: rec.id,
+        project_id: rec.projectId,
+        contractor_org_id: rec.contractorOrgId ?? null,
+        test_id: rec.testId,
+        check_date: rec.checkDate,
+        activity_or_material: rec.activityOrMaterial,
+        location_text: rec.locationText,
+        wbs_path: rec.wbsPath ?? null,
+        test_type: rec.testType,
+        applicable_standard: rec.applicableStandard,
+        sample_id: rec.sampleId,
+        lab_type: rec.labType,
+        result_value: rec.resultValue,
+        acceptance_criteria: rec.acceptanceCriteria,
+        result_status: rec.resultStatus,
+        itp_stage: rec.itpStage,
+        ncr_no: rec.ncrNo ?? null,
+        ncr_root_cause: rec.ncrRootCause ?? null,
+        ncr_corrective_action: rec.ncrCorrectiveAction ?? null,
+        ncr_closure_date: rec.ncrClosureDate ?? null,
+        material_approval_status: rec.materialApprovalStatus ?? null,
+        calibration_validity: rec.calibrationValidity ?? null,
+        verified_by: rec.verifiedBy ?? null,
+        extra_data: rec.extraData,
+      });
+    }
+    return rec;
+  };
+
+  const closeQualityNcr: AppContextValue["closeQualityNcr"] = (
+    id,
+    closureDate,
+    correctiveAction
+  ) => {
+    let target: QualityCheckRecord | undefined;
+    setState((s) => ({
+      ...s,
+      qualityChecks: s.qualityChecks.map((q) => {
+        if (q.id !== id) return q;
+        target = {
+          ...q,
+          resultStatus: "Pass",
+          ncrClosureDate: closureDate,
+          ncrCorrectiveAction: correctiveAction ?? q.ncrCorrectiveAction,
+        };
+        return target;
+      }),
+    }));
+    if (target && isSupabaseConfigured()) {
+      void upsertSuiteRow("quality_checks", {
+        id: target.id,
+        project_id: target.projectId,
+        test_id: target.testId,
+        activity_or_material: target.activityOrMaterial,
+        test_type: target.testType,
+        result_status: "Pass",
+        ncr_closure_date: closureDate,
+        ncr_corrective_action: target.ncrCorrectiveAction ?? null,
+      });
+    }
+  };
+
+  const addIpcBill: AppContextValue["addIpcBill"] = (ipcInput) => {
+    const projectBoq = state.contractsBoq.filter((b) => b.projectId === ipcInput.projectId);
+    const totalContractValue =
+      projectBoq.find((b) => b.contractValue > 0)?.contractValue ||
+      projectBoq.reduce((s, b) => s + b.amount, 0);
+    const priorBilled = state.ipcBills
+      .filter((b) => b.projectId === ipcInput.projectId)
+      .reduce((s, b) => s + b.amount, 0);
+    const calc = computeIpcMetrics({
+      previousQty: ipcInput.previousQty,
+      currentQty: ipcInput.currentQty,
+      rate: ipcInput.rate,
+      materialOnSiteAmount: ipcInput.materialOnSiteAmount,
+      deductionsAmount: ipcInput.deductionsAmount,
+      totalContractValue,
+      priorBilledAmount: priorBilled,
+    });
+    const rec: IpcBillRecord = { ...ipcInput, ...calc, id: newUuid() };
+    setState((s) => ({ ...s, ipcBills: [rec, ...s.ipcBills] }));
+    if (isSupabaseConfigured()) {
+      void upsertSuiteRow("ipc_bills", {
+        id: rec.id,
+        project_id: rec.projectId,
+        contractor_org_id: rec.contractorOrgId ?? null,
+        ipc_no: rec.ipcNo,
+        bill_period_start: rec.billPeriodStart ?? null,
+        bill_period_end: rec.billPeriodEnd ?? null,
+        bill_type: rec.billType,
+        boq_item_id: rec.boqItemId ?? null,
+        boq_item_ref: rec.boqItemRef,
+        previous_qty: rec.previousQty,
+        current_qty: rec.currentQty,
+        cumulative_qty: rec.cumulativeQty,
+        rate: rec.rate,
+        amount: rec.amount,
+        mb_reference: rec.mbReference ?? null,
+        material_on_site_amount: rec.materialOnSiteAmount,
+        deductions_amount: rec.deductionsAmount,
+        deductions_notes: rec.deductionsNotes ?? null,
+        gst_invoice_no: rec.gstInvoiceNo ?? null,
+        gstin: rec.gstin ?? null,
+        net_payable_amount: rec.netPayableAmount,
+        pmc_certified_at: rec.pmcCertifiedAt ?? null,
+        client_approved_at: rec.clientApprovedAt ?? null,
+        payment_received_at: rec.paymentReceivedAt ?? null,
+        utr_number: rec.utrNumber ?? null,
+        cumulative_billed_pct: rec.cumulativeBilledPct,
+        status: rec.status,
+        extra_data: rec.extraData,
+      });
+    }
+    return rec;
+  };
+
+  const advanceIpcStatus: AppContextValue["advanceIpcStatus"] = (id, status, utrNumber) => {
+    const today = new Date().toISOString().slice(0, 10);
+    let target: IpcBillRecord | undefined;
+    setState((s) => ({
+      ...s,
+      ipcBills: s.ipcBills.map((b) => {
+        if (b.id !== id) return b;
+        target = {
+          ...b,
+          status,
+          pmcCertifiedAt: status === "Certified" ? today : b.pmcCertifiedAt,
+          clientApprovedAt: status === "Client Approved" ? today : b.clientApprovedAt,
+          paymentReceivedAt: status === "Paid" ? today : b.paymentReceivedAt,
+          utrNumber: utrNumber ?? b.utrNumber,
+        };
+        return target;
+      }),
+    }));
+    if (target && isSupabaseConfigured()) {
+      void upsertSuiteRow("ipc_bills", {
+        id: target.id,
+        project_id: target.projectId,
+        ipc_no: target.ipcNo,
+        status,
+        pmc_certified_at: target.pmcCertifiedAt ?? null,
+        client_approved_at: target.clientApprovedAt ?? null,
+        payment_received_at: target.paymentReceivedAt ?? null,
+        utr_number: target.utrNumber ?? null,
+      });
+    }
+  };
+
+  const addDprEntry: AppContextValue["addDprEntry"] = (dprInput) => {
+    const rec: DprEntryRecord = { ...dprInput, id: newUuid() };
+    setState((s) => ({ ...s, dprEntries: [rec, ...s.dprEntries] }));
+    if (isSupabaseConfigured()) {
+      void upsertSuiteRow("dpr_entries", {
+        id: rec.id,
+        project_id: rec.projectId,
+        contractor_org_id: rec.contractorOrgId ?? null,
+        report_date: rec.reportDate,
+        weather: rec.weather,
+        work_hours_lost: rec.workHoursLost,
+        wbs_node_id: rec.wbsNodeId ?? null,
+        wbs_path: rec.wbsPath,
+        location_text: rec.locationText,
+        qty_today: rec.qtyToday,
+        qty_cumulative: rec.qtyCumulative,
+        unit: rec.unit,
+        planned_qty_today: rec.plannedQtyToday,
+        manpower_summary: rec.manpowerSummary,
+        equipment_summary: rec.equipmentSummary,
+        material_summary: rec.materialSummary,
+        tests_rfis_summary: rec.testsRfisSummary,
+        hindrances_summary: rec.hindrancesSummary ?? null,
+        safety_summary: rec.safetySummary ?? null,
+        visitor_instructions: rec.visitorInstructions ?? null,
+        next_day_plan: rec.nextDayPlan ?? null,
+        photos_count: rec.photosCount,
+        prepared_by: rec.preparedBy,
+        verified_by: rec.verifiedBy ?? null,
+        status: rec.status,
+        extra_data: rec.extraData,
+      });
+    }
+    return rec;
+  };
+
+  const verifyDprEntry: AppContextValue["verifyDprEntry"] = (id) => {
+    const verifier = currentUser ? `${currentUser.firstName} ${currentUser.lastName}` : "PMC";
+    let target: DprEntryRecord | undefined;
+    setState((s) => ({
+      ...s,
+      dprEntries: s.dprEntries.map((d) => {
+        if (d.id !== id) return d;
+        target = { ...d, status: "Verified", verifiedBy: verifier };
+        return target;
+      }),
+    }));
+    if (target && isSupabaseConfigured()) {
+      void upsertSuiteRow("dpr_entries", {
+        id: target.id,
+        project_id: target.projectId,
+        status: "Verified",
+        verified_by: verifier,
+      });
+    }
+  };
+
+  const compileMonthlyMpr: AppContextValue["compileMonthlyMpr"] = (
+    projectId,
+    reportingMonth
+  ) => {
+    const compiled = compileMonthlyMprFromProjectData({
+      projectId,
+      reportingMonth,
+      contractorOrgId: currentOrg?.id,
+      schedule: state.scheduleActivities.filter((a) => a.projectId === projectId),
+      boqItems: state.contractsBoq.filter((b) => b.projectId === projectId),
+      ipcs: state.ipcBills.filter((b) => b.projectId === projectId),
+      qualityChecks: state.qualityChecks.filter((q) => q.projectId === projectId),
+      safetyRecords: state.safetyRecords.filter((r) => r.projectId === projectId),
+      manpowerLogs: state.manpowerLogs.filter((m) => m.projectId === projectId),
+      rfis: state.rfis.filter((r) => r.projectId === projectId),
+      hindrances: state.hindrances.filter((h) => h.projectId === projectId),
+      dprs: state.dprEntries.filter((d) => d.projectId === projectId),
+      photos: state.sitePhotos.filter((p) => p.projectId === projectId),
+    });
+    const rec: MprReportRecord = { ...compiled, id: newUuid() };
+    setState((s) => ({ ...s, mprReports: [rec, ...s.mprReports] }));
+    if (isSupabaseConfigured()) {
+      void upsertSuiteRow("mpr_reports", {
+        id: rec.id,
+        project_id: rec.projectId,
+        contractor_org_id: rec.contractorOrgId ?? null,
+        reporting_month: rec.reportingMonth,
+        executive_summary: rec.executiveSummary,
+        planned_physical_pct: rec.plannedPhysicalPct,
+        actual_physical_pct: rec.actualPhysicalPct,
+        cumulative_physical_pct: rec.cumulativePhysicalPct,
+        billed_amount: rec.billedAmount,
+        certified_amount: rec.certifiedAmount,
+        paid_amount: rec.paidAmount,
+        milestones_summary: rec.milestonesSummary ?? null,
+        schedule_variance_pct: rec.scheduleVariancePct,
+        delay_reasons: rec.delayReasons ?? null,
+        quality_summary: rec.qualitySummary ?? null,
+        safety_summary: rec.safetySummary ?? null,
+        manpower_equipment_summary: rec.manpowerEquipmentSummary ?? null,
+        rfi_summary: rec.rfiSummary ?? null,
+        hindrance_summary: rec.hindranceSummary ?? null,
+        material_reconciliation: rec.materialReconciliation ?? null,
+        cost_to_complete: rec.costToComplete,
+        three_month_lookahead: rec.threeMonthLookahead ?? null,
+        risk_highlights: rec.riskHighlights ?? null,
+        issues_needing_client: rec.issuesNeedingClient ?? null,
+        photos_count: rec.photosCount,
+        status: rec.status,
+        extra_data: rec.extraData,
+      });
+    }
+    return rec;
+  };
+
+  const updateMprReport: AppContextValue["updateMprReport"] = (id, patch) => {
+    let target: MprReportRecord | undefined;
+    setState((s) => ({
+      ...s,
+      mprReports: s.mprReports.map((m) => {
+        if (m.id !== id) return m;
+        target = { ...m, ...patch };
+        return target;
+      }),
+    }));
+    if (target && isSupabaseConfigured()) {
+      void upsertSuiteRow("mpr_reports", {
+        id: target.id,
+        project_id: target.projectId,
+        reporting_month: target.reportingMonth,
+        executive_summary: target.executiveSummary,
+        status: target.status,
+        risk_highlights: target.riskHighlights ?? null,
+        issues_needing_client: target.issuesNeedingClient ?? null,
+        three_month_lookahead: target.threeMonthLookahead ?? null,
+        extra_data: target.extraData,
+      });
+    }
+  };
+
+  const addHindrance: AppContextValue["addHindrance"] = (hInput) => {
+    const rec: HindranceRecord = { ...hInput, id: newUuid() };
+    setState((s) => ({ ...s, hindrances: [rec, ...s.hindrances] }));
+    if (isSupabaseConfigured()) {
+      void upsertSuiteRow("hindrances", {
+        id: rec.id,
+        project_id: rec.projectId,
+        contractor_org_id: rec.contractorOrgId ?? null,
+        hindrance_no: rec.hindranceNo,
+        raised_date: rec.raisedDate,
+        category: rec.category,
+        location_text: rec.locationText,
+        wbs_path: rec.wbsPath ?? null,
+        start_date: rec.startDate,
+        resolution_date: rec.resolutionDate ?? null,
+        days_lost: rec.daysLost,
+        responsible_party: rec.responsibleParty,
+        description: rec.description,
+        critical_path_impact: rec.criticalPathImpact,
+        eot_or_cost_claim: rec.eotOrCostClaim ?? null,
+        action_taken: rec.actionTaken ?? null,
+        next_followup_date: rec.nextFollowupDate ?? null,
+        status: rec.status,
+        linked_letter_ref: rec.linkedLetterRef ?? null,
+        extra_data: rec.extraData,
+      });
+    }
+    return rec;
+  };
+
+  const updateHindranceStatus: AppContextValue["updateHindranceStatus"] = (
+    id,
+    status,
+    resolutionDate
+  ) => {
+    let target: HindranceRecord | undefined;
+    setState((s) => ({
+      ...s,
+      hindrances: s.hindrances.map((h) => {
+        if (h.id !== id) return h;
+        target = { ...h, status, resolutionDate: resolutionDate ?? h.resolutionDate };
+        return target;
+      }),
+    }));
+    if (target && isSupabaseConfigured()) {
+      void upsertSuiteRow("hindrances", {
+        id: target.id,
+        project_id: target.projectId,
+        hindrance_no: target.hindranceNo,
+        category: target.category,
+        description: target.description,
+        status,
+        resolution_date: target.resolutionDate ?? null,
+      });
+    }
+  };
+
+  const addManpowerLog: AppContextValue["addManpowerLog"] = (mpInput) => {
+    const manDays = computeManDays(
+      mpInput.actualHeadcount,
+      mpInput.workingHours,
+      mpInput.overtimeHours
+    );
+    const rec: ManpowerLogRecord = { ...mpInput, manDays, id: newUuid() };
+    setState((s) => ({ ...s, manpowerLogs: [rec, ...s.manpowerLogs] }));
+    if (isSupabaseConfigured()) {
+      void upsertSuiteRow("manpower_logs", {
+        id: rec.id,
+        project_id: rec.projectId,
+        contractor_org_id: rec.contractorOrgId ?? null,
+        log_date: rec.logDate,
+        contractor_name: rec.contractorName,
+        category: rec.category,
+        trade: rec.trade,
+        planned_headcount: rec.plannedHeadcount,
+        actual_headcount: rec.actualHeadcount,
+        location_text: rec.locationText,
+        working_hours: rec.workingHours,
+        overtime_hours: rec.overtimeHours,
+        man_days: rec.manDays,
+        key_personnel_present: rec.keyPersonnelPresent ?? null,
+        compliance_expiry_summary: rec.complianceExpirySummary ?? null,
+        skill_cert_summary: rec.skillCertSummary ?? null,
+        induction_status: rec.inductionStatus,
+        productivity_summary: rec.productivitySummary ?? null,
+        verified_by: rec.verifiedBy ?? null,
+        extra_data: rec.extraData,
+      });
+    }
+    return rec;
+  };
+
+  const addScheduleActivity: AppContextValue["addScheduleActivity"] = (actInput) => {
+    const rec: ScheduleActivityRecord = { ...actInput, id: newUuid() };
+    setState((s) => ({ ...s, scheduleActivities: [...s.scheduleActivities, rec] }));
+    if (isSupabaseConfigured()) {
+      void upsertSuiteRow("schedule_activities", {
+        id: rec.id,
+        project_id: rec.projectId,
+        contractor_org_id: rec.contractorOrgId ?? null,
+        baseline_version: rec.baselineVersion,
+        wbs_code: rec.wbsCode,
+        activity_id: rec.activityId,
+        activity_name: rec.activityName,
+        duration_days: rec.durationDays,
+        planned_start: rec.plannedStart,
+        planned_finish: rec.plannedFinish,
+        actual_start: rec.actualStart ?? null,
+        actual_finish: rec.actualFinish ?? null,
+        predecessor_ref: rec.predecessorRef ?? null,
+        planned_pct: rec.plannedPct,
+        actual_pct: rec.actualPct,
+        weightage_pct: rec.weightagePct,
+        is_milestone: rec.isMilestone,
+        is_critical_path: rec.isCriticalPath,
+        total_float_days: rec.totalFloatDays,
+        resource_loading: rec.resourceLoading ?? null,
+        revised_version: rec.revisedVersion ?? null,
+        working_calendar: rec.workingCalendar ?? null,
+        extra_data: rec.extraData,
+      });
+    }
+    return rec;
+  };
+
+  const updateScheduleProgress: AppContextValue["updateScheduleProgress"] = (
+    id,
+    actualPct
+  ) => {
+    let target: ScheduleActivityRecord | undefined;
+    setState((s) => ({
+      ...s,
+      scheduleActivities: s.scheduleActivities.map((a) => {
+        if (a.id !== id) return a;
+        target = {
+          ...a,
+          actualPct,
+          actualFinish: actualPct >= 100 ? new Date().toISOString().slice(0, 10) : a.actualFinish,
+        };
+        return target;
+      }),
+    }));
+    if (target && isSupabaseConfigured()) {
+      void upsertSuiteRow("schedule_activities", {
+        id: target.id,
+        project_id: target.projectId,
+        activity_id: target.activityId,
+        activity_name: target.activityName,
+        planned_start: target.plannedStart,
+        planned_finish: target.plannedFinish,
+        actual_pct: actualPct,
+        actual_finish: target.actualFinish ?? null,
+      });
+    }
+  };
+
+  const addMomMeeting: AppContextValue["addMomMeeting"] = (momInput) => {
+    const rec: MomMeetingRecord = { ...momInput, id: newUuid() };
+    setState((s) => ({ ...s, momMeetings: [rec, ...s.momMeetings] }));
+    if (isSupabaseConfigured()) {
+      void upsertSuiteRow("mom_meetings", {
+        id: rec.id,
+        project_id: rec.projectId,
+        contractor_org_id: rec.contractorOrgId ?? null,
+        mom_no: rec.momNo,
+        meeting_date: rec.meetingDate,
+        meeting_time: rec.meetingTime,
+        venue: rec.venue,
+        meeting_type: rec.meetingType,
+        attendees: rec.attendees,
+        agenda: rec.agenda,
+        discussion_points: rec.discussionPoints,
+        decisions_taken: rec.decisionsTaken,
+        action_items: rec.actionItems,
+        carry_over_open_count: rec.carryOverOpenCount,
+        next_meeting_date: rec.nextMeetingDate ?? null,
+        distribution_list: rec.distributionList ?? null,
+        linked_refs: rec.linkedRefs ?? null,
+        verified_by: rec.verifiedBy ?? null,
+        extra_data: rec.extraData,
+      });
+    }
+    return rec;
+  };
+
+  const toggleMomActionStatus: AppContextValue["toggleMomActionStatus"] = (
+    momId,
+    actionId
+  ) => {
+    let target: MomMeetingRecord | undefined;
+    setState((s) => ({
+      ...s,
+      momMeetings: s.momMeetings.map((m) => {
+        if (m.id !== momId) return m;
+        target = {
+          ...m,
+          actionItems: m.actionItems.map((a) =>
+            a.id === actionId
+              ? { ...a, status: a.status === "Open" ? "Closed" : "Open" }
+              : a
+          ),
+        };
+        return target;
+      }),
+    }));
+    if (target && isSupabaseConfigured()) {
+      void upsertSuiteRow("mom_meetings", {
+        id: target.id,
+        project_id: target.projectId,
+        mom_no: target.momNo,
+        action_items: target.actionItems,
+      });
+    }
+  };
+
+  const seedProjectWbsFromCatalog: AppContextValue["seedProjectWbsFromCatalog"] = (
+    projectId
+  ) => {
+    const proj = state.projects.find((p) => p.id === projectId);
+    if (!proj) return 0;
+    const existingNames = new Set(
+      state.wbsNodes
+        .filter((n) => n.projectId === projectId && n.parentId === null)
+        .map((n) => n.name.toLowerCase())
+    );
+    const catalogNodes = buildWbsNodesFromCatalog(projectId, proj.projectType ?? "commercial", newUuid);
+    const addedRoots = catalogNodes.filter(
+      (n) => n.parentId === null && !existingNames.has(n.name.toLowerCase())
+    );
+    const addedRootIds = new Set(addedRoots.map((r) => r.id));
+    const finalNodes = catalogNodes.filter(
+      (n) => addedRootIds.has(n.id) || (n.parentId && addedRootIds.has(n.parentId))
+    );
+    if (finalNodes.length > 0) {
+      setState((s) => ({ ...s, wbsNodes: [...s.wbsNodes, ...finalNodes] }));
+      if (isSupabaseConfigured()) {
+        void upsertWbsNodesToSupabase(finalNodes);
+      }
+    }
+    return finalNodes.length;
+  };
+
   const resetDemoData = () => {
     setState(initialState);
     try {
@@ -1352,6 +2251,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         revokeRfi,
         addDelegation,
         updateProjectSla,
+        addSitePhoto,
+        addProjectDocument,
+        reviewProjectDocument,
+        addSafetyRecord,
+        updateSafetyStatus,
+        addContractBoqItem,
+        addQualityCheck,
+        closeQualityNcr,
+        addIpcBill,
+        advanceIpcStatus,
+        addDprEntry,
+        verifyDprEntry,
+        compileMonthlyMpr,
+        updateMprReport,
+        addHindrance,
+        updateHindranceStatus,
+        addManpowerLog,
+        addScheduleActivity,
+        updateScheduleProgress,
+        addMomMeeting,
+        toggleMomActionStatus,
+        seedProjectWbsFromCatalog,
         resetDemoData,
       }}
     >

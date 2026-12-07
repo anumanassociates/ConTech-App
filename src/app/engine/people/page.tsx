@@ -341,9 +341,11 @@ export default function EngineCompanyPeoplePage() {
                   className="px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs bg-white"
                 >
                   <option value="contractor_engineer">Contractor Engineer</option>
+                  <option value="pm_contractor">PM (Contractor Side)</option>
                   <option value="qc_inspector">QC Inspector</option>
                   <option value="qc_lead">QC Lead</option>
                   <option value="pm_qc">PM (QC Side)</option>
+                  <option value="client">Client Representative</option>
                   <option value="admin">Admin</option>
                 </select>
               </div>
@@ -403,8 +405,11 @@ export default function EngineCompanyPeoplePage() {
                 className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
               >
                 <option value="contractor_engineer">Contractor Engineer</option>
+                <option value="pm_contractor">PM (Contractor Side)</option>
                 <option value="qc_inspector">QC Inspector</option>
                 <option value="qc_lead">QC Lead</option>
+                <option value="pm_qc">PM (QC Side)</option>
+                <option value="client">Client Representative</option>
               </select>
             </div>
             <div className="flex justify-end gap-2">

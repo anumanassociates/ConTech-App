@@ -14,6 +14,7 @@ export const SEED_ORGS: Organization[] = [
   { id: "org-qc", name: "Anuman PMC / QC Team", type: "qc_team" },
   { id: "org-apex", name: "Apex Infra", type: "contractor" },
   { id: "org-volt", name: "VoltMech MEP", type: "contractor" },
+  { id: "org-client", name: "Metro & Infra Authority (Client)", type: "client" },
 ];
 
 export const SEED_PEOPLE: CompanyPerson[] = [
@@ -138,7 +139,37 @@ export const SEED_PEOPLE: CompanyPerson[] = [
     role: "admin",
     status: "Active",
   },
+  {
+    id: "usr-client",
+    orgId: "org-client",
+    employeeId: "CL 01",
+    firstName: "Rajesh",
+    lastName: "Patil",
+    phone: "+91 9820000101",
+    email: "client.rep@anuman-app.com",
+    designation: "Client Representative",
+    department: "CXO",
+    role: "client",
+    status: "Active",
+  },
 ];
+
+const ALL_MODULE_KEYS = [
+  "rfi",
+  "photos",
+  "documents",
+  "safety",
+  "contracts",
+  "quality",
+  "ipc",
+  "dpr",
+  "mpr",
+  "hindrances",
+  "manpower",
+  "schedule",
+  "mom",
+  "dashboards",
+] as const;
 
 export const SEED_PROJECTS: Project[] = [
   {
@@ -148,12 +179,14 @@ export const SEED_PROJECTS: Project[] = [
     clientName: "Anuman",
     location: "Pune",
     currency: "INR",
+    projectType: "commercial",
     scheduleType: "Standard Residential",
     wbsMode: "hybrid",
     startDate: "2026-12-01",
     endDate: "2028-03-31",
     pmName: "Ankita Verma",
     modules: ["Design", "Execution", "Daily Log", "Quality", "Safety"],
+    enabledModules: [...ALL_MODULE_KEYS],
     slaConfig: {
       assignmentHours: 4,
       reviewHours: 24,
@@ -168,12 +201,14 @@ export const SEED_PROJECTS: Project[] = [
     clientName: "PMC",
     location: "Mumbai",
     currency: "INR",
+    projectType: "metro",
     scheduleType: "Asymmetric Infrastructure",
     wbsMode: "asynchronous",
     startDate: "2026-08-15",
     endDate: "2028-11-30",
     pmName: "Sarah Chen",
     modules: ["Design", "Execution", "Quality", "Safety"],
+    enabledModules: [...ALL_MODULE_KEYS],
     slaConfig: {
       assignmentHours: 4,
       reviewHours: 24,
@@ -195,6 +230,8 @@ export const SEED_PROJECT_MEMBERS: ProjectMember[] = [
   { id: "pm-9", projectId: "prj-ml4", personId: "usr-sarah", role: "qc_lead", discipline: "Structural", active: true },
   { id: "pm-10", projectId: "prj-ml4", personId: "usr-fernandez", role: "qc_inspector", discipline: "Structural", active: true },
   { id: "pm-11", projectId: "prj-ml4", personId: "usr-prathmesh", role: "contractor_engineer", active: true },
+  { id: "pm-12", projectId: "prj-res", personId: "usr-client", role: "client", active: true },
+  { id: "pm-13", projectId: "prj-ml4", personId: "usr-client", role: "client", active: true },
 ];
 
 export const SEED_WBS: WbsNode[] = [

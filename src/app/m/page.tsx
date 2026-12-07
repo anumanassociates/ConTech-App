@@ -3,12 +3,18 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
+  BarChart3,
   Calendar,
+  Camera,
   ChevronRight,
   ClipboardCheck,
+  ClipboardList,
   FilePlus2,
   Layers,
+  ShieldAlert,
   UserPlus,
+  Users,
   Verified,
 } from "lucide-react";
 import { MobileShell } from "@/components/MobileShell";
@@ -80,14 +86,20 @@ export default function MobileProjectHubPage() {
             <Verified className="w-5 h-5 text-[#0037B0]" />
             <span className="text-xs font-bold text-[#191C1E]">QC / RFI</span>
           </Link>
-          <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-3 flex flex-col items-center gap-1.5 text-center opacity-60">
-            <Layers className="w-5 h-5 text-[#434655]" />
-            <span className="text-xs font-bold text-[#434655]">Drawings</span>
-          </div>
-          <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-3 flex flex-col items-center gap-1.5 text-center opacity-60">
-            <Calendar className="w-5 h-5 text-[#434655]" />
-            <span className="text-xs font-bold text-[#434655]">Schedule</span>
-          </div>
+          <Link
+            href={`/projects/${project?.id}/documents`}
+            className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-3 flex flex-col items-center gap-1.5 text-center hover:border-[#0037B0]"
+          >
+            <Layers className="w-5 h-5 text-[#0037B0]" />
+            <span className="text-xs font-bold text-[#191C1E]">Drawings</span>
+          </Link>
+          <Link
+            href={`/projects/${project?.id}/schedule`}
+            className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-3 flex flex-col items-center gap-1.5 text-center hover:border-[#0037B0]"
+          >
+            <Calendar className="w-5 h-5 text-[#0037B0]" />
+            <span className="text-xs font-bold text-[#191C1E]">Schedule</span>
+          </Link>
         </div>
 
         {/* Quality Control Hub */}
@@ -167,6 +179,57 @@ export default function MobileProjectHubPage() {
             </div>
             <ChevronRight className="w-4 h-4 text-[#747686]" />
           </Link>
+        </div>
+
+        {/* Field Quick-Capture (Modules 2, 4, 8, 10, 11, 14) */}
+        <div className="space-y-2.5 pt-1">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-[#434655]">
+            Field Logs &amp; Capture
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <Link
+              href={`/m/field?module=photos&projectId=${project?.id}`}
+              className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-3 flex items-center gap-2.5 hover:border-[#0037B0]"
+            >
+              <Camera className="w-4 h-4 text-[#0037B0] shrink-0" />
+              <span className="text-xs font-bold text-[#191C1E]">Site Photos</span>
+            </Link>
+            <Link
+              href={`/m/field?module=dpr&projectId=${project?.id}`}
+              className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-3 flex items-center gap-2.5 hover:border-[#0037B0]"
+            >
+              <ClipboardList className="w-4 h-4 text-[#006A63] shrink-0" />
+              <span className="text-xs font-bold text-[#191C1E]">Daily DPR</span>
+            </Link>
+            <Link
+              href={`/m/field?module=safety&projectId=${project?.id}`}
+              className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-3 flex items-center gap-2.5 hover:border-[#0037B0]"
+            >
+              <ShieldAlert className="w-4 h-4 text-[#B45309] shrink-0" />
+              <span className="text-xs font-bold text-[#191C1E]">Safety &amp; TBT</span>
+            </Link>
+            <Link
+              href={`/m/field?module=hindrances&projectId=${project?.id}`}
+              className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-3 flex items-center gap-2.5 hover:border-[#0037B0]"
+            >
+              <AlertTriangle className="w-4 h-4 text-[#BA1A1A] shrink-0" />
+              <span className="text-xs font-bold text-[#191C1E]">Hindrance</span>
+            </Link>
+            <Link
+              href={`/m/field?module=manpower&projectId=${project?.id}`}
+              className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-3 flex items-center gap-2.5 hover:border-[#0037B0]"
+            >
+              <Users className="w-4 h-4 text-[#0037B0] shrink-0" />
+              <span className="text-xs font-bold text-[#191C1E]">Manpower</span>
+            </Link>
+            <Link
+              href={`/projects/${project?.id}/dashboard`}
+              className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-3 flex items-center gap-2.5 hover:border-[#0037B0]"
+            >
+              <BarChart3 className="w-4 h-4 text-[#006A63] shrink-0" />
+              <span className="text-xs font-bold text-[#191C1E]">KPI Dashboard</span>
+            </Link>
+          </div>
         </div>
       </div>
     </MobileShell>

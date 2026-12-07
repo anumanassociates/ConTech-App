@@ -84,6 +84,28 @@ export function canUserSeeRfi(
   return true;
 }
 
+export function canUserSeeModuleRecord(
+  recordContractorOrgId: string | undefined,
+  user: CompanyPerson,
+  accessPermission?: "PMC only" | "Contractor" | "Client"
+): boolean {
+  if (accessPermission === "PMC only") {
+    return (
+      user.role === "admin" ||
+      user.role === "pm_qc" ||
+      user.role === "qc_lead" ||
+      user.role === "qc_inspector"
+    );
+  }
+  if (user.role === "client") {
+    return accessPermission ? accessPermission === "Client" : true;
+  }
+  if (user.role === "contractor_engineer" || user.role === "pm_contractor") {
+    return !recordContractorOrgId || recordContractorOrgId === user.orgId;
+  }
+  return true;
+}
+
 export function canUserWithdraw(rfi: RfiRecord, user: CompanyPerson): boolean {
   return (
     (rfi.status === "Submitted" || rfi.status === "Assigned") &&

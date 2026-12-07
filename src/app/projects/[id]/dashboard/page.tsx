@@ -2,10 +2,20 @@
 
 import React, { use, useState } from "react";
 import { WebShell } from "@/components/WebShell";
+import { ModuleHeader } from "@/components/ModuleHeader";
 import { useApp } from "@/lib/store/AppContext";
 import { computeRfiSla } from "@/lib/sla";
-import { canUserSeeRfi } from "@/lib/workflow";
+import { canUserSeeModuleRecord, canUserSeeRfi } from "@/lib/workflow";
 import { getProjectWbsStats, getRfiRollupBucket } from "@/lib/wbs";
+import { computeExecutiveDashboardMetrics } from "@/lib/modules/calculations";
+import { getProjectTypeSpecificFields } from "@/lib/modules/fieldCatalog";
+import { PROJECT_TYPE_LABELS, ProjectType } from "@/lib/modules/types";
+
+function formatInrCompact(amount: number): string {
+  if (amount >= 10_000_000) return `Rs. ${(amount / 10_000_000).toFixed(2)} Cr`;
+  if (amount >= 100_000) return `Rs. ${(amount / 100_000).toFixed(2)} L`;
+  return `Rs. ${Math.round(amount).toLocaleString("en-IN")}`;
+}
 
 export default function ProjectDashboardPage({
   params,
@@ -13,8 +23,34 @@ export default function ProjectDashboardPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
-  const { projects, rfis, wbsNodes, currentUser } = useApp();
+  const {
+    projects,
+    rfis,
+    wbsNodes,
+    currentUser,
+    contractsBoq,
+    ipcBills,
+    qualityChecks,
+    safetyRecords,
+    manpowerLogs,
+    hindrances,
+    projectDocuments,
+    scheduleActivities,
+    momMeetings,
+    dprEntries,
+    mprReports,
+  } = useApp();
   const [rollupDepth, setRollupDepth] = useState<1 | 2 | "leaf">(1);
+  const defaultRoleView: "PMC" | "Contractor" | "Client" =
+    currentUser?.role === "client"
+      ? "Client"
+      : currentUser?.role === "contractor_engineer" ||
+        currentUser?.role === "pm_contractor"
+      ? "Contractor"
+      : "PMC";
+  const [roleView, setRoleView] = useState<"PMC" | "Contractor" | "Client">(
+    defaultRoleView
+  );
   const project = projects.find((p) => p.id === id);
 
   if (!project || !currentUser) {
@@ -26,6 +62,121 @@ export default function ProjectDashboardPage({
       </WebShell>
     );
   }
+
+  const pt: ProjectType = project.projectType ?? "commercial";
+  const isContractorUser =
+    currentUser.role === "contractor_engineer" ||
+    currentUser.role === "pm_contractor";
+  const isClientUser = currentUser.role === "client";
+  const effectiveView: "PMC" | "Contractor" | "Client" = isContractorUser
+    ? "Contractor"
+    : isClientUser
+    ? "Client"
+    : roleView;
+
+  const filterScoped = <T extends { projectId: string; contractorOrgId?: string }>(
+    rows: T[]
+  ) =>
+    rows.filter(
+      (row) =>
+        row.projectId === id &&
+        canUserSeeModuleRecord(row.contractorOrgId, currentUser)
+    );
+
+  const projectBoq = filterScoped(contractsBoq);
+  const projectIpcs = filterScoped(ipcBills);
+  const projectChecks = filterScoped(qualityChecks);
+  const projectSafety = filterScoped(safetyRecords);
+  const projectManpower = filterScoped(manpowerLogs);
+  const projectHindrances = filterScoped(hindrances);
+  const projectDocs = projectDocuments.filter(
+    (d) =>
+      d.projectId === id &&
+      canUserSeeModuleRecord(
+        d.contractorOrgId,
+        currentUser,
+        d.accessPermission
+      ) &&
+      (effectiveView === "PMC" || d.accessPermission !== "PMC only")
+  );
+  const projectSchedule = filterScoped(scheduleActivities);
+  const projectMoms = filterScoped(momMeetings);
+  const projectDprs = filterScoped(dprEntries);
+  const projectMprs = filterScoped(mprReports).sort((a, b) =>
+    a.reportingMonth.localeCompare(b.reportingMonth)
+  );
+
+  const metrics = computeExecutiveDashboardMetrics({
+    boqItems: projectBoq,
+    ipcs: projectIpcs,
+    qualityChecks: projectChecks,
+    safetyRecords: projectSafety,
+    manpowerLogs: projectManpower,
+    hindrances: projectHindrances,
+    documents: projectDocs,
+    schedule: projectSchedule,
+    moms: projectMoms,
+  });
+
+  const typeSpecificKpiDefs = getProjectTypeSpecificFields(14, pt);
+  const totalDprQty = projectDprs.reduce((s, d) => s + (d.qtyToday || 0), 0);
+  const totalHindranceDays = projectHindrances.reduce(
+    (s, h) => s + (h.daysLost || 0),
+    0
+  );
+  const maxHindranceCauseDays = Math.max(
+    1,
+    ...metrics.hindranceByCause.map(([, days]) => days)
+  );
+  const sCurvePoints =
+    projectMprs.length > 0
+      ? projectMprs.map((m) => ({
+          label: m.reportingMonth,
+          planned: m.plannedPhysicalPct,
+          actual: m.actualPhysicalPct,
+        }))
+      : [
+          {
+            label: "Current Baseline",
+            planned: metrics.sched.plannedPct,
+            actual: metrics.sched.actualPct,
+          },
+        ];
+  const milestoneRows = projectSchedule.filter((s) => s.isMilestone);
+  const recentManpowerByDate = Array.from(
+    projectManpower
+      .reduce((acc, m) => {
+        const cur = acc.get(m.logDate) ?? { planned: 0, actual: 0 };
+        cur.planned += m.plannedHeadcount || 0;
+        cur.actual += m.actualHeadcount || 0;
+        acc.set(m.logDate, cur);
+        return acc;
+      }, new Map<string, { planned: number; actual: number }>())
+      .entries()
+  ).sort(([a], [b]) => a.localeCompare(b));
+
+  const getTypeSpecificMetricSummary = (key: string, fallback: string) => {
+    const k = key.toLowerCase();
+    if (k.includes("steel") || k.includes("concrete") || k.includes("floor")) {
+      return `${totalDprQty.toLocaleString("en-IN")} units logged`;
+    }
+    if (k.includes("weld") || k.includes("pass") || k.includes("hydrotest")) {
+      return `${metrics.testPassRate}% pass (${projectChecks.length} checks)`;
+    }
+    if (k.includes("cost") || k.includes("budget") || k.includes("billing")) {
+      return `${formatInrCompact(metrics.totalBilled)} / ${formatInrCompact(metrics.totalContractValue)}`;
+    }
+    if (k.includes("delay") || k.includes("hindrance") || k.includes("row")) {
+      return `${totalHindranceDays} days lost (${projectHindrances.filter((h) => h.status !== "Resolved").length} open)`;
+    }
+    if (k.includes("snag") || k.includes("ncr")) {
+      return `${metrics.openNcrs} open NCRs`;
+    }
+    if (k.includes("km") || k.includes("chainage") || k.includes("pipeline") || k.includes("station") || k.includes("pile")) {
+      return `${metrics.sched.actualPct}% actual vs ${metrics.sched.plannedPct}% plan`;
+    }
+    return fallback;
+  };
 
   const scoped = rfis.filter(
     (r) => r.projectId === id && canUserSeeRfi(r, currentUser, currentUser.role)
@@ -174,11 +325,259 @@ export default function ProjectDashboardPage({
   return (
     <WebShell projectId={id}>
       <div className="space-y-6">
-        <div>
-          <h1 className="font-headline font-bold text-[26px] text-[#191C1E]">
-            Quality Dashboard &amp; Analytics
-          </h1>
-          <p className="text-sm text-[#434655]">
+        <ModuleHeader
+          projectId={id}
+          projectType={pt}
+          moduleNo={14}
+          subtitle={`Executive portfolio, schedule (SPI/CPI), quality, safety & ${PROJECT_TYPE_LABELS[pt]} KPIs`}
+          extraActions={
+            !isContractorUser && !isClientUser ? (
+              <div className="flex items-center gap-1 rounded-[6px] border border-[#C4C5D7] bg-white p-0.5">
+                {(["PMC", "Contractor", "Client"] as const).map((viewOpt) => (
+                  <button
+                    key={viewOpt}
+                    type="button"
+                    onClick={() => setRoleView(viewOpt)}
+                    className={`px-2.5 py-1 rounded-[4px] text-[11px] font-bold transition-colors ${
+                      effectiveView === viewOpt
+                        ? "bg-[#0037B0] text-white"
+                        : "text-[#434655] hover:bg-[#F2F4F6]"
+                    }`}
+                  >
+                    {viewOpt} View
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <span className="px-2.5 py-1 rounded-[6px] bg-[#E0E1F4] text-[#0037B0] text-xs font-bold">
+                {effectiveView} View
+              </span>
+            )
+          }
+        />
+
+        {/* Executive Portfolio KPIs */}
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+          <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4">
+            <div className="text-xs font-bold text-[#434655]">Schedule Index (SPI)</div>
+            <div
+              className={`font-headline font-bold text-2xl mt-1 ${
+                metrics.sched.spi >= 0.95
+                  ? "text-[#15803D]"
+                  : metrics.sched.spi >= 0.85
+                  ? "text-[#B45309]"
+                  : "text-[#BA1A1A]"
+              }`}
+            >
+              {metrics.sched.spi.toFixed(2)}
+            </div>
+            <div className="text-[11px] text-[#747686] mt-1">
+              Plan {metrics.sched.plannedPct}% · Actual {metrics.sched.actualPct}%
+            </div>
+          </div>
+
+          <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4">
+            <div className="text-xs font-bold text-[#434655]">Cost Index (CPI)</div>
+            <div
+              className={`font-headline font-bold text-2xl mt-1 ${
+                metrics.cpi >= 0.95 ? "text-[#15803D]" : "text-[#B45309]"
+              }`}
+            >
+              {metrics.cpi.toFixed(2)}
+            </div>
+            <div className="text-[11px] text-[#747686] mt-1">
+              Billed {formatInrCompact(metrics.totalBilled)}
+            </div>
+          </div>
+
+          <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4">
+            <div className="text-xs font-bold text-[#434655]">Quality Test Pass Rate</div>
+            <div className="font-headline font-bold text-2xl text-[#0037B0] mt-1">
+              {metrics.testPassRate}%
+            </div>
+            <div className="text-[11px] text-[#747686] mt-1">
+              {metrics.openNcrs} open NCR(s) · {projectChecks.length} checks
+            </div>
+          </div>
+
+          <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4">
+            <div className="text-xs font-bold text-[#434655]">Safety &amp; Manpower</div>
+            <div className="font-headline font-bold text-2xl text-[#006A63] mt-1">
+              {metrics.totalManHours.toLocaleString("en-IN")} hrs
+            </div>
+            <div className="text-[11px] text-[#747686] mt-1">
+              LTI: {metrics.totalLti} · {metrics.totalManDays.toLocaleString("en-IN")} man-days
+            </div>
+          </div>
+
+          <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4 col-span-2 lg:col-span-1">
+            <div className="text-xs font-bold text-[#434655]">Submittals &amp; Actions</div>
+            <div className="font-headline font-bold text-2xl text-[#191C1E] mt-1">
+              {metrics.pendingDocs + metrics.openMomActions}
+            </div>
+            <div className="text-[11px] text-[#747686] mt-1">
+              {metrics.pendingDocs} docs pending · {metrics.openMomActions} MOM open
+            </div>
+          </div>
+        </div>
+
+        {/* S-Curve & Cash Flow Row */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-headline font-bold text-base text-[#191C1E]">
+                  Physical Progress S-Curve (Planned vs Actual)
+                </h2>
+                <p className="text-xs text-[#434655]">
+                  Variance: {metrics.sched.variancePct >= 0 ? "+" : ""}
+                  {metrics.sched.variancePct}% · {metrics.sched.criticalCount} critical path tasks
+                </p>
+              </div>
+              <span className="px-2 py-0.5 rounded-[4px] bg-[#E0E1F4] text-[#0037B0] text-[11px] font-bold">
+                Schedule &amp; MPR
+              </span>
+            </div>
+            <div className="space-y-3">
+              {sCurvePoints.map((ptRow) => (
+                <div key={ptRow.label} className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-semibold text-[#191C1E]">
+                    <span>{ptRow.label}</span>
+                    <span className="font-mono-tabular text-[#434655]">
+                      Plan {ptRow.planned}% vs Actual {ptRow.actual}%
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="h-2 rounded-full bg-[#ECEEF0] overflow-hidden">
+                      <div
+                        className="h-full bg-[#747686] rounded-full"
+                        style={{ width: `${Math.min(100, ptRow.planned)}%` }}
+                      />
+                    </div>
+                    <div className="h-2.5 rounded-full bg-[#ECEEF0] overflow-hidden">
+                      <div
+                        className="h-full bg-[#0037B0] rounded-full"
+                        style={{ width: `${Math.min(100, ptRow.actual)}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-headline font-bold text-base text-[#191C1E]">
+                  Cash Flow &amp; Billing vs Payment ({effectiveView})
+                </h2>
+                <p className="text-xs text-[#434655]">
+                  Contract value vs cumulative IPC billing and client settlement
+                </p>
+              </div>
+              <span className="px-2 py-0.5 rounded-[4px] bg-[#99EFE5]/40 text-[#006A63] text-[11px] font-bold">
+                {projectIpcs.length} IPCs
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-3 text-center">
+              <div className="p-3 rounded-[6px] bg-[#F7F9FB] border border-[#ECEEF0]">
+                <div className="text-[11px] text-[#747686]">Contract Value</div>
+                <div className="font-mono-tabular font-bold text-sm text-[#191C1E] mt-1">
+                  {formatInrCompact(metrics.totalContractValue)}
+                </div>
+              </div>
+              <div className="p-3 rounded-[6px] bg-[#EEF2FF] border border-[#C7D2FE]">
+                <div className="text-[11px] text-[#434655]">Total Billed</div>
+                <div className="font-mono-tabular font-bold text-sm text-[#0037B0] mt-1">
+                  {formatInrCompact(metrics.totalBilled)}
+                </div>
+              </div>
+              <div className="p-3 rounded-[6px] bg-[#DCFCE7] border border-[#BBF7D0]">
+                <div className="text-[11px] text-[#14532D]">Total Paid Net</div>
+                <div className="font-mono-tabular font-bold text-sm text-[#15803D] mt-1">
+                  {formatInrCompact(metrics.totalPaid)}
+                </div>
+              </div>
+            </div>
+            {metrics.totalContractValue > 0 && (
+              <div className="space-y-1.5">
+                <div className="flex justify-between text-xs text-[#434655]">
+                  <span>Billing Progress vs Contract Value</span>
+                  <span className="font-mono-tabular font-bold">
+                    {Math.round((metrics.totalBilled / metrics.totalContractValue) * 100)}% billed
+                  </span>
+                </div>
+                <div className="h-3 rounded-full bg-[#ECEEF0] overflow-hidden flex">
+                  <div
+                    className="h-full bg-[#15803D]"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        (metrics.totalPaid / metrics.totalContractValue) * 100
+                      )}%`,
+                    }}
+                    title="Paid Net"
+                  />
+                  <div
+                    className="h-full bg-[#0037B0]"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        (Math.max(0, metrics.totalBilled - metrics.totalPaid) /
+                          metrics.totalContractValue) *
+                          100
+                      )}%`,
+                    }}
+                    title="Billed Pending Payment"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Project-Type-Specific KPI Strip */}
+        <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-headline font-bold text-base text-[#191C1E]">
+                {PROJECT_TYPE_LABELS[pt]} — Sector Executive KPIs
+              </h2>
+              <p className="text-xs text-[#434655]">
+                Auto-configured from the Module 14 Key Points schema for {PROJECT_TYPE_LABELS[pt]}
+              </p>
+            </div>
+            <span className="text-[11px] font-semibold text-[#006A63] bg-[#99EFE5]/40 px-2.5 py-0.5 rounded-[4px]">
+              {typeSpecificKpiDefs.length} Sector KPIs Active
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+            {typeSpecificKpiDefs.map((kpi) => (
+              <div
+                key={kpi.id}
+                className="p-3.5 rounded-[6px] bg-[#F7F9FB] border border-[#ECEEF0] space-y-1"
+              >
+                <div className="text-[11px] font-bold text-[#434655] leading-snug">
+                  {kpi.label}
+                </div>
+                <div className="font-headline font-bold text-base text-[#0037B0]">
+                  {getTypeSpecificMetricSummary(kpi.label, kpi.exampleValue)}
+                </div>
+                <div className="text-[10px] text-[#747686]">
+                  Benchmark target: {kpi.exampleValue}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Quality RFI Analytics Header */}
+        <div className="pt-2 border-t border-[#C4C5D7]">
+          <h2 className="font-headline font-bold text-lg text-[#191C1E]">
+            Module 1 Quality RFI Analytics &amp; WBS Roll-up
+          </h2>
+          <p className="text-xs text-[#434655]">
             Live aging, location-wise, activity-wise, and SLA health metrics from the RFI event log.
           </p>
         </div>
@@ -423,6 +822,126 @@ export default function ProjectDashboardPage({
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* Hindrance Days Lost, Manpower Trend & 3-Week Look-Ahead */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-5 space-y-4">
+            <div>
+              <h2 className="font-headline font-bold text-base text-[#191C1E]">
+                Hindrance Days Lost by Cause
+              </h2>
+              <p className="text-xs text-[#434655]">
+                Total {totalHindranceDays} days across {projectHindrances.length} records
+              </p>
+            </div>
+            {metrics.hindranceByCause.length === 0 ? (
+              <div className="text-xs text-[#747686]">No hindrances recorded.</div>
+            ) : (
+              <div className="space-y-3">
+                {metrics.hindranceByCause.map(([cause, days]) => (
+                  <div key={cause} className="space-y-1">
+                    <div className="flex justify-between text-xs font-semibold text-[#191C1E]">
+                      <span>{cause}</span>
+                      <span className="font-mono-tabular text-[#BA1A1A]">{days} days</span>
+                    </div>
+                    <div className="h-2.5 rounded-full bg-[#ECEEF0] overflow-hidden">
+                      <div
+                        className="h-full bg-[#BA1A1A] rounded-full"
+                        style={{
+                          width: `${Math.max(8, (days / maxHindranceCauseDays) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-5 space-y-4">
+            <div>
+              <h2 className="font-headline font-bold text-base text-[#191C1E]">
+                Daily Manpower Deployment
+              </h2>
+              <p className="text-xs text-[#434655]">
+                Planned vs actual headcount &amp; safety TBTs ({metrics.tbtCount})
+              </p>
+            </div>
+            {recentManpowerByDate.length === 0 ? (
+              <div className="text-xs text-[#747686]">No manpower logs yet.</div>
+            ) : (
+              <div className="space-y-2.5">
+                {recentManpowerByDate.slice(-5).map(([dateKey, counts]) => {
+                  const pct =
+                    counts.planned > 0
+                      ? Math.min(100, Math.round((counts.actual / counts.planned) * 100))
+                      : 100;
+                  return (
+                    <div key={dateKey} className="space-y-1">
+                      <div className="flex justify-between text-xs">
+                        <span className="font-mono-tabular text-[#434655]">{dateKey}</span>
+                        <span className="font-mono-tabular font-bold text-[#191C1E]">
+                          {counts.actual} / {counts.planned} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-2 rounded-full bg-[#ECEEF0] overflow-hidden">
+                        <div
+                          className="h-full bg-[#006A63] rounded-full"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-5 space-y-4">
+            <div>
+              <h2 className="font-headline font-bold text-base text-[#191C1E]">
+                Milestones &amp; 3-Week Look-Ahead
+              </h2>
+              <p className="text-xs text-[#434655]">
+                {milestoneRows.length} milestones · {metrics.sched.lookAhead3Weeks.length} look-ahead tasks
+              </p>
+            </div>
+            {metrics.sched.lookAhead3Weeks.length === 0 && milestoneRows.length === 0 ? (
+              <div className="text-xs text-[#747686]">No active schedule activities.</div>
+            ) : (
+              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                {(metrics.sched.lookAhead3Weeks.length > 0
+                  ? metrics.sched.lookAhead3Weeks
+                  : milestoneRows
+                )
+                  .slice(0, 8)
+                  .map((act) => (
+                    <div
+                      key={act.id}
+                      className="p-2.5 rounded-[6px] bg-[#F7F9FB] border border-[#ECEEF0] space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#191C1E] truncate">
+                          {act.activityId} · {act.activityName}
+                        </span>
+                        {act.isCriticalPath && (
+                          <span className="shrink-0 px-1.5 py-0.5 rounded bg-[#FFDAD6] text-[#BA1A1A] text-[10px] font-bold">
+                            Critical
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-[#434655]">
+                        <span>Finish: {act.plannedFinish}</span>
+                        <span className="font-mono-tabular font-bold">
+                          {act.actualPct}% / {act.plannedPct}% plan
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
           </div>
         </div>
       </div>

@@ -2,8 +2,10 @@
 
 import React, { use } from "react";
 import Link from "next/link";
-import { ShieldCheck, Verified } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
+import { useApp } from "@/lib/store/AppContext";
+import { MODULE_DEFINITIONS, PROJECT_TYPE_LABELS } from "@/lib/modules/types";
+import { getModuleFields } from "@/lib/modules/fieldCatalog";
 
 export default function ProjectSiteDataPage({
   params,
@@ -11,45 +13,118 @@ export default function ProjectSiteDataPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
+  const {
+    projects,
+    rfis,
+    sitePhotos,
+    projectDocuments,
+    safetyRecords,
+    contractsBoq,
+    qualityChecks,
+    ipcBills,
+    dprEntries,
+    mprReports,
+    hindrances,
+    manpowerLogs,
+    scheduleActivities,
+    momMeetings,
+  } = useApp();
+
+  const project = projects.find((p) => p.id === id);
+  const pType = project?.projectType ?? "commercial";
+
+  const countByKey: Record<string, number> = {
+    rfi: rfis.filter((x) => x.projectId === id).length,
+    photos: sitePhotos.filter((x) => x.projectId === id).length,
+    documents: projectDocuments.filter((x) => x.projectId === id).length,
+    safety: safetyRecords.filter((x) => x.projectId === id).length,
+    contracts: contractsBoq.filter((x) => x.projectId === id).length,
+    quality: qualityChecks.filter((x) => x.projectId === id).length,
+    ipc: ipcBills.filter((x) => x.projectId === id).length,
+    dpr: dprEntries.filter((x) => x.projectId === id).length,
+    mpr: mprReports.filter((x) => x.projectId === id).length,
+    hindrances: hindrances.filter((x) => x.projectId === id).length,
+    manpower: manpowerLogs.filter((x) => x.projectId === id).length,
+    schedule: scheduleActivities.filter((x) => x.projectId === id).length,
+    mom: momMeetings.filter((x) => x.projectId === id).length,
+    dashboards: 1,
+  };
+
+  const groups = [
+    "Quality & Field",
+    "Daily & Site Logs",
+    "Commercial & Schedule",
+    "Governance & Reporting",
+  ] as const;
 
   return (
     <WebShell projectId={id}>
       <div className="space-y-6">
-        <div>
-          <h1 className="font-headline font-bold text-[26px] text-[#191C1E]">
-            Site Data
-          </h1>
-          <p className="text-sm text-[#434655]">Site Data Modules</p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <Link
-            href={`/projects/${id}/quality/rfi`}
-            className="bg-[#FFFFFF] border border-[#C4C5D7] hover:border-[#0037B0] rounded-[8px] p-6 space-y-3 transition-colors"
-          >
-            <div className="w-10 h-10 rounded-[6px] bg-[#E0E1F4] text-[#0037B0] flex items-center justify-center">
-              <Verified className="w-5 h-5" />
-            </div>
-            <h2 className="font-headline font-bold text-lg text-[#191C1E]">
-              Quality
-            </h2>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 className="font-headline font-bold text-[26px] text-[#191C1E]">
+              Site Data — 14 Project Modules
+            </h1>
             <p className="text-sm text-[#434655]">
-              RFIs, inspector reviews, and QC lead triage queue.
-            </p>
-          </Link>
-
-          <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-6 space-y-3 opacity-70">
-            <div className="w-10 h-10 rounded-[6px] bg-[#F2F4F6] text-[#434655] flex items-center justify-center">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <h2 className="font-headline font-bold text-lg text-[#191C1E]">
-              Safety
-            </h2>
-            <p className="text-sm text-[#434655]">
-              Site permits, toolbox talks, and incident logs (post-MVP).
+              Active Project Type:{" "}
+              <span className="font-bold text-[#0037B0]">
+                {PROJECT_TYPE_LABELS[pType]}
+              </span>{" "}
+              · Configured with Common + {PROJECT_TYPE_LABELS[pType]}-specific fields.
             </p>
           </div>
+          <Link
+            href={`/projects/${id}/setup`}
+            className="px-3.5 py-2 rounded-[6px] border border-[#C4C5D7] bg-white text-xs font-bold text-[#191C1E] hover:bg-[#F2F4F6]"
+          >
+            Project Setup &amp; WBS
+          </Link>
         </div>
+
+        {groups.map((grp) => (
+          <div key={grp} className="space-y-3">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-[#747686]">
+              {grp}
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {MODULE_DEFINITIONS.filter((m) => m.group === grp).map((mod) => {
+                const fieldCount = getModuleFields(mod.moduleNo, pType).length;
+                const recCount = countByKey[mod.key] ?? 0;
+                return (
+                  <Link
+                    key={mod.key}
+                    href={`/projects/${id}/${mod.routeSegment}`}
+                    className="bg-[#FFFFFF] border border-[#C4C5D7] hover:border-[#0037B0] rounded-[8px] p-5 flex flex-col justify-between gap-3 transition-colors"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono-tabular text-[11px] font-bold px-2 py-0.5 rounded bg-[#E0E1F4] text-[#0037B0]">
+                          Module {mod.moduleNo}
+                        </span>
+                        <span className="font-mono-tabular text-[11px] font-bold text-[#434655]">
+                          {mod.key === "dashboards" ? "Live Auto" : `${recCount} records`}
+                        </span>
+                      </div>
+                      <h3 className="font-headline font-bold text-base text-[#191C1E]">
+                        {mod.name}
+                      </h3>
+                      <p className="text-xs text-[#434655]">{mod.description}</p>
+                    </div>
+                    <div className="pt-2 border-t border-[#ECEEF0] flex items-center justify-between text-[11px] text-[#747686]">
+                      <span>
+                        In: <strong>{mod.enteredBy}</strong> · Verify:{" "}
+                        <strong>{mod.verifiedBy}</strong>
+                      </span>
+                      <span className="font-mono-tabular text-[#006A63] font-bold">
+                        {fieldCount} fields
+                      </span>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        ))}
       </div>
     </WebShell>
   );

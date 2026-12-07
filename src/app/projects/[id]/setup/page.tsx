@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
 import { useApp } from "@/lib/store/AppContext";
+import { PROJECT_TYPE_LABELS } from "@/lib/modules/types";
 import { WbsExecutionMode, WbsMode, WbsNode } from "@/lib/types";
 import {
   buildParallelLevelMatrix,
@@ -41,6 +42,7 @@ export default function ProjectSetupPage({
     deleteWbsNode,
     cloneWbsSubtreeToSiblings,
     updateProjectWbsMode,
+    seedProjectWbsFromCatalog,
     toggleProjectMember,
     updateProjectSla,
   } = useApp();
@@ -396,6 +398,21 @@ export default function ProjectSetupPage({
                   />
                 </div>
                 <div className="inline-flex rounded-[6px] border border-[#C4C5D7] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const added = seedProjectWbsFromCatalog(id);
+                      setSyncNotice(
+                        added > 0
+                          ? `Added ${added} WBS nodes from ${PROJECT_TYPE_LABELS[project.projectType ?? "commercial"]} Master Catalog.`
+                          : "Catalog WBS items are already seeded in this project."
+                      );
+                      setTimeout(() => setSyncNotice(""), 3500);
+                    }}
+                    className="px-3 py-1.5 rounded-[6px] border border-[#006A63] text-[#006A63] hover:bg-[#99EFE5]/30 text-xs font-bold"
+                  >
+                    + Seed {PROJECT_TYPE_LABELS[project.projectType ?? "commercial"]} Catalog
+                  </button>
                   <button
                     type="button"
                     onClick={() => setWbsView("tree")}

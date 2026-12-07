@@ -9,8 +9,17 @@ import {
   WbsCascadingSelector,
   WbsSelectionValue,
 } from "@/components/WbsCascadingSelector";
+import { DynamicModuleFields } from "@/components/DynamicModuleFields";
 import { useApp } from "@/lib/store/AppContext";
-import { PointType, RfiAttachment } from "@/lib/types";
+import { PointType, RfiAttachment, RfiType } from "@/lib/types";
+
+const RFI_TYPES: RfiType[] = [
+  "Inspection",
+  "Material approval",
+  "Technical query",
+  "Drawing clarification",
+  "Change",
+];
 
 const ACTIVITY_OPTIONS = [
   "Structure",
@@ -68,6 +77,15 @@ function MobileRaiseRfiInner() {
   );
   const [pointType, setPointType] = useState<PointType>(
     existingRev?.pointType ?? "Hold"
+  );
+  const [rfiType, setRfiType] = useState<RfiType>(
+    existingRev?.rfiType ?? "Inspection"
+  );
+  const [costOrTimeImpact, setCostOrTimeImpact] = useState<boolean>(
+    Boolean(existingRev?.costOrTimeImpact)
+  );
+  const [extraData, setExtraData] = useState<Record<string, string | number | boolean>>(
+    existingRev?.extraData ?? {}
   );
   const [workDescription, setWorkDescription] = useState(
     existingRev?.workDescription ?? ""
@@ -135,6 +153,9 @@ function MobileRaiseRfiInner() {
       rfiId: existingRfi?.id,
       submitNow,
       revision: {
+        rfiType,
+        costOrTimeImpact,
+        extraData,
         wbsNodeId: wbsSel.wbsNodeId,
         wbsPath: wbsSel.wbsPath,
         tower: wbsSel.tower,
@@ -228,6 +249,35 @@ function MobileRaiseRfiInner() {
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label className="block text-xs font-bold text-[#434655] mb-1">
+                RFI Type
+              </label>
+              <select
+                value={rfiType}
+                onChange={(e) => setRfiType(e.target.value as RfiType)}
+                className="w-full px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs bg-white"
+              >
+                {RFI_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex items-end pb-2">
+              <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#191C1E]">
+                <input
+                  type="checkbox"
+                  checked={costOrTimeImpact}
+                  onChange={(e) => setCostOrTimeImpact(e.target.checked)}
+                />
+                Cost/Time Impact
+              </label>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-xs font-bold text-[#434655] mb-1">
                 Activity
               </label>
               <select
@@ -278,6 +328,14 @@ function MobileRaiseRfiInner() {
               className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
             />
           </div>
+
+          <DynamicModuleFields
+            moduleNo={1}
+            projectType={project.projectType ?? "commercial"}
+            values={extraData}
+            onChange={setExtraData}
+            columns={1}
+          />
 
           <div>
             <label className="block text-xs font-bold text-[#434655] mb-1">

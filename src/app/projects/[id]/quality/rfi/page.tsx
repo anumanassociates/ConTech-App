@@ -10,11 +10,20 @@ import {
   WbsCascadingSelector,
   WbsSelectionValue,
 } from "@/components/WbsCascadingSelector";
+import { DynamicModuleFields } from "@/components/DynamicModuleFields";
 import { useApp } from "@/lib/store/AppContext";
 import { canUserSeeRfi } from "@/lib/workflow";
 import { computeRfiSla, formatShortDateTime } from "@/lib/sla";
 import { getRfiLocationDisplay } from "@/lib/wbs";
-import { PointType, RfiAttachment, RfiRecord } from "@/lib/types";
+import { PointType, RfiAttachment, RfiRecord, RfiType } from "@/lib/types";
+
+const RFI_TYPES: RfiType[] = [
+  "Inspection",
+  "Material approval",
+  "Technical query",
+  "Drawing clarification",
+  "Change",
+];
 
 const ACTIVITY_OPTIONS = [
   "Structure",
@@ -38,6 +47,8 @@ export default function ProjectQualityRfiPage({
     projects,
     rfis,
     wbsNodes,
+    projectItems,
+    hindrances,
     currentUser,
     createOrUpdateDraftRfi,
   } = useApp();
@@ -55,6 +66,11 @@ export default function ProjectQualityRfiPage({
   const [activity, setActivity] = useState<string>("Structure");
   const [otherActivity, setOtherActivity] = useState("");
   const [pointType, setPointType] = useState<PointType>("Hold");
+  const [rfiType, setRfiType] = useState<RfiType>("Inspection");
+  const [costOrTimeImpact, setCostOrTimeImpact] = useState(false);
+  const [linkedHindranceId, setLinkedHindranceId] = useState("");
+  const [linkedItemId, setLinkedItemId] = useState("");
+  const [extraData, setExtraData] = useState<Record<string, string | number | boolean>>({});
   const [workDescription, setWorkDescription] = useState("");
   const [drawingNumber, setDrawingNumber] = useState("STR-TA-L04-102 Rev C");
   const [requestedAt, setRequestedAt] = useState(() => {
@@ -128,6 +144,11 @@ export default function ProjectQualityRfiPage({
     setActivity("Structure");
     setOtherActivity("");
     setPointType("Hold");
+    setRfiType("Inspection");
+    setCostOrTimeImpact(false);
+    setLinkedHindranceId("");
+    setLinkedItemId("");
+    setExtraData({});
     setWorkDescription("");
     setResubmissionResponse("");
     setAttachments([]);
@@ -155,6 +176,11 @@ export default function ProjectQualityRfiPage({
       setOtherActivity(rev.activityName || rev.discipline);
     }
     setPointType(rev.pointType);
+    setRfiType(rev.rfiType ?? "Inspection");
+    setCostOrTimeImpact(Boolean(rev.costOrTimeImpact));
+    setLinkedHindranceId(rev.linkedHindranceId ?? "");
+    setLinkedItemId(rev.linkedItemId ?? "");
+    setExtraData(rev.extraData ?? {});
     setWorkDescription(rev.workDescription);
     setDrawingNumber(rev.drawingNumber);
     setRequestedAt(rev.requestedInspectionAt.slice(0, 16));
@@ -204,6 +230,11 @@ export default function ProjectQualityRfiPage({
       rfiId: editingRfiId,
       submitNow,
       revision: {
+        rfiType,
+        costOrTimeImpact,
+        linkedHindranceId: linkedHindranceId || undefined,
+        linkedItemId: linkedItemId || undefined,
+        extraData,
         wbsNodeId: wbsSel.wbsNodeId,
         wbsPath: wbsSel.wbsPath,
         tower: wbsSel.tower,
@@ -377,6 +408,16 @@ export default function ProjectQualityRfiPage({
                       <span className="text-xs font-bold text-[#006A63]">
                         {rev.discipline}
                       </span>
+                      {rev.rfiType && rev.rfiType !== "Inspection" && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#E0F2FE] text-[#0369A1]">
+                          {rev.rfiType}
+                        </span>
+                      )}
+                      {rev.costOrTimeImpact && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-[#FEF3C7] text-[#B45309]">
+                          Cost/Time Impact
+                        </span>
+                      )}
                     </div>
                     <div className="font-headline font-bold text-base text-[#191C1E]">
                       {rev.activityName}
@@ -498,7 +539,71 @@ export default function ProjectQualityRfiPage({
               </div>
             </div>
 
-            {/* 2. Activity */}
+            {/* 2. Activity & RFI Metadata */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-[#434655] mb-1">
+                  RFI Type
+                </label>
+                <select
+                  value={rfiType}
+                  onChange={(e) => setRfiType(e.target.value as RfiType)}
+                  className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
+                >
+                  {RFI_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#434655] mb-1">
+                  Linked Master Item (Optional)
+                </label>
+                <select
+                  value={linkedItemId}
+                  onChange={(e) => setLinkedItemId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
+                >
+                  <option value="">None</option>
+                  {projectItems
+                    .filter((pi) => pi.projectId === id)
+                    .map((pi) => (
+                      <option key={pi.id} value={pi.id}>
+                        {pi.subItemNo} · {pi.subItemName}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className="flex flex-col justify-end pb-1">
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-[#191C1E] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={costOrTimeImpact}
+                    onChange={(e) => setCostOrTimeImpact(e.target.checked)}
+                  />
+                  Cost or Time Impact Flag
+                </label>
+                {costOrTimeImpact && (
+                  <select
+                    value={linkedHindranceId}
+                    onChange={(e) => setLinkedHindranceId(e.target.value)}
+                    className="mt-1.5 w-full px-2.5 py-1.5 rounded-[6px] border border-[#FCD34D] bg-[#FEF3C7]/40 text-xs"
+                  >
+                    <option value="">Link Hindrance (optional)...</option>
+                    {hindrances
+                      .filter((h) => h.projectId === id)
+                      .map((h) => (
+                        <option key={h.id} value={h.id}>
+                          {h.hindranceNo} · {h.category}
+                        </option>
+                      ))}
+                  </select>
+                )}
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-bold text-[#434655] mb-1">
@@ -592,6 +697,13 @@ export default function ProjectQualityRfiPage({
                 className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
               />
             </div>
+
+            <DynamicModuleFields
+              moduleNo={1}
+              projectType={project.projectType ?? "commercial"}
+              values={extraData}
+              onChange={setExtraData}
+            />
 
             {/* Mandatory Verification Image Upload */}
             <div className="p-3.5 rounded-[6px] border border-[#C4C5D7] bg-[#F7F9FB] space-y-2.5">

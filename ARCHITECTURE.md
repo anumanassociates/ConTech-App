@@ -274,7 +274,24 @@ Every query to `rfis`, `rfi_revisions`, `rfi_attachments`, and `rfi_audit_events
 
 - **Contractor Users (Engineer, Contractor PM, Contractor Admin):**  
   `WHERE project_id = user.project_id AND contractor_org_id = user.org_id`  
-  *(Strict isolation: `Apex Infra` cannot read or query `VoltMech MEP` RFIs.)*
+  *(Strict isolation: `Apex Infra` cannot read or query `VoltMech MEP` RFIs or contractor module records; `PMC only` documents remain hidden.)*
 - **QC Team Users (QC Lead, QC Inspector, QC-Side PM):**  
   `WHERE project_id = user.project_id`  
-  *(Can view all project RFIs; write actions are gated by role: Lead assigns/decides team queue, Inspector decides assigned RFIs, QC-PM revokes approvals.)*
+  *(Can view all project RFIs and Modules 1–14 records; write actions are gated by role: Lead assigns/decides team queue, Inspector decides assigned RFIs, QC-PM revokes approvals and verifies reports.)*
+- **Client Users (`client` role / `client` org type):**  
+  `WHERE project_id = user.project_id` with `access_permission != 'PMC only'`  
+  *(Can view non-confidential Documents, perform Client Approval on certified IPC bills, and inspect executive Client View Dashboards.)*
+
+---
+
+## 6. 14-Module Hybrid Schema & Domain Architecture (`v2.2`)
+
+### 6.1 Hybrid Typed + `jsonb` Storage (`supabase/migrations/003_14_modules_suite.sql`)
+- **Common Key Points (`199` fields):** Stored in strongly typed SQL columns across `rfi_revisions`, `site_photos`, `project_documents`, `safety_records`, `contracts_boq`, `quality_checks`, `ipc_bills`, `dpr_entries`, `mpr_reports`, `hindrances`, `manpower_logs`, `schedule_activities`, `mom_meetings`, and `project_items`.
+- **Project-Type Specific Key Points (`336` sector fields = `63–69` per `ProjectType`):** Registered in `src/lib/modules/fieldCatalog.ts`, dynamically rendered by `DynamicModuleFields` (`src/components/DynamicModuleFields.tsx`), and persisted inside `extra_data jsonb` on each module table.
+- **Resilient Sync Fallback:** `syncRfiRecordToSupabase` (`src/lib/supabase/repository.ts`) catches extended column upsert errors on pre-migration databases and falls back to `baseRow` so existing RFI deployments remain uninterrupted prior to running `003_14_modules_suite.sql`.
+
+### 6.2 Master Catalogs & Auto-Calculation Engine
+- `src/lib/modules/itemsCatalog.ts`: Holds **386** clean-formatted master Items & Sub-Items across `industrial` (67), `water` (52), `metro` (57), `infrastructure` (167), and `commercial` (43), browseable at `/engine/items` and convertible to `WbsNode[]` via `buildWbsNodesFromCatalog`.
+- `src/lib/modules/calculations.ts`: Pure deterministic computation helpers for `computeManDays`, `computeBoqAmount`, `computeIpcMetrics`, `computeScheduleStats`, `compileMonthlyMprFromProjectData`, and `computeExecutiveDashboardMetrics` (powering Modules 5, 7, 9, 11, 12, and 14).
+- `src/app/m/field/page.tsx`: Mobile-first quick-capture tabbed interface (`photos` with browser GPS, `dpr`, `safety`, `hindrances`, `manpower`) sharing `WbsCascadingSelector` and `DynamicModuleFields`.

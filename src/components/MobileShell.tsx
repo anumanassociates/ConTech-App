@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Bell,
+  Camera,
   Home,
   Laptop,
   ShieldCheck,
@@ -229,7 +230,7 @@ export function MobileShell({
 
         {/* Bottom Tab Bar */}
         {!hideBottomNav && (
-          <nav className="no-print fixed bottom-0 w-full max-w-[430px] bg-[#FFFFFF] border-t border-[#C4C5D7] grid grid-cols-3 h-14 z-30">
+          <nav className="no-print fixed bottom-0 w-full max-w-[430px] bg-[#FFFFFF] border-t border-[#C4C5D7] grid grid-cols-4 h-14 z-30">
             <Link
               href="/m"
               className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${
@@ -260,6 +261,17 @@ export function MobileShell({
                 <ShieldCheck className="w-4 h-4" />
               )}
               QC
+            </Link>
+            <Link
+              href={projectId ? `/m/field?projectId=${projectId}` : "/m/field"}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${
+                pathname.startsWith("/m/field")
+                  ? "text-[#0037B0]"
+                  : "text-[#434655]"
+              }`}
+            >
+              <Camera className="w-4 h-4" />
+              Field
             </Link>
             <button
               type="button"
