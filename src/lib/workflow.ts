@@ -89,8 +89,12 @@ export function createAuditEvent(params: {
   onBehalfOfName?: string;
 }): RfiAuditEvent {
   const now = new Date().toISOString();
+  const id =
+    typeof crypto !== "undefined" && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `00000000-0000-4000-8000-${String(Date.now()).padStart(12, "0").slice(-12)}`;
   return {
-    id: `evt-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    id,
     rfiId: params.rfiId,
     revisionNo: params.revisionNo,
     eventType: params.eventType,

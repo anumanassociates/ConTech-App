@@ -105,6 +105,17 @@ interface AppContextValue extends AppState {
 
 const STORAGE_KEY = "anuman_sitecheck_state_v1";
 
+function newUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
 const initialState: AppState = {
   orgs: SEED_ORGS,
   people: SEED_PEOPLE,
@@ -343,7 +354,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       needsVerification = !data.session;
     }
 
-    const newId = `usr-${Date.now()}`;
+    const newId = newUuid();
     const newPerson: CompanyPerson = {
       id: newId,
       orgId: codeObj.orgId,
@@ -359,7 +370,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       status: "Active",
     };
     const newMember: ProjectMember = {
-      id: `pm-${Date.now()}`,
+      id: newUuid(),
       projectId: codeObj.projectId,
       personId: newId,
       role: codeObj.role,
@@ -435,7 +446,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const createProject: AppContextValue["createProject"] = (p) => {
     const proj: Project = {
       ...p,
-      id: `prj-${Date.now()}`,
+      id: newUuid(),
       pmName: currentUser ? `${currentUser.firstName} ${currentUser.lastName}` : "Siddharth Deore",
       modules: ["Design", "Execution", "Daily Log", "Quality", "Safety"],
       slaConfig: {
@@ -476,7 +487,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const addPerson: AppContextValue["addPerson"] = async (p) => {
-    const person: CompanyPerson = { ...p, id: `usr-${Date.now()}` };
+    const person: CompanyPerson = { ...p, id: newUuid() };
     setState((s) => ({ ...s, people: [...s.people, person] }));
     const sb = getSupabaseClient();
     if (sb) {
@@ -561,7 +572,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       const person = s.people.find((p) => p.id === personId);
       const newM: ProjectMember = {
-        id: `pm-${Date.now()}`,
+        id: newUuid(),
         projectId,
         personId,
         role: person?.role ?? "contractor_engineer",
@@ -583,7 +594,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const addWbsNode: AppContextValue["addWbsNode"] = (node) => {
-    const newNode: WbsNode = { ...node, id: `wbs-${Date.now()}` };
+    const newNode: WbsNode = { ...node, id: newUuid() };
     setState((s) => ({ ...s, wbsNodes: [...s.wbsNodes, newNode] }));
     const sb = getSupabaseClient();
     if (sb) {
@@ -603,7 +614,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       .substring(2, 7)
       .toUpperCase()}`;
     const inv: InviteCode = {
-      id: `inv-${Date.now()}`,
+      id: newUuid(),
       code: codeStr,
       projectId: params.projectId,
       orgId: params.orgId,
@@ -630,10 +641,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const addTemplate: AppContextValue["addTemplate"] = (t) => {
+    const tpl: ChecklistTemplate = { ...t, id: newUuid() };
     setState((s) => ({
       ...s,
-      templates: [...s.templates, { ...t, id: `tpl-${Date.now()}` }],
+      templates: [...s.templates, tpl],
     }));
+    const sb = getSupabaseClient();
+    if (sb) {
+      void sb.from("checklist_templates").insert({
+        id: tpl.id,
+        discipline: tpl.discipline,
+        activity_name: tpl.activityName,
+        point_type: tpl.pointType,
+        mandatory_attachments: tpl.mandatoryAttachments,
+        items: tpl.items,
+      });
+    }
   };
 
   const createOrUpdateDraftRfi: AppContextValue["createOrUpdateDraftRfi"] = ({
@@ -667,7 +690,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
 
     const nowIso = new Date().toISOString();
-    const targetId = existing ? existing.id : `rfi-${Date.now()}`;
+    const targetId = existing ? existing.id : newUuid();
     const rfiNumber = existing
       ? existing.rfiNumber
       : `RFI-${String(417 + state.rfis.length).padStart(4, "0")}`;
@@ -800,7 +823,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           actorRole: currentUser.role,
           actorCompany: currentOrg.name,
         });
-        return {
+        const updated: RfiRecord = {
           ...rfi,
           status: "In Review",
           updatedAt: nowIso,
@@ -811,6 +834,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ),
           auditLog: [...rfi.auditLog, evt],
         };
+        if (isSupabaseConfigured()) {
+          void syncRfiRecordToSupabase(updated);
+          void insertAuditEventToSupabase(evt);
+        }
+        return updated;
       }),
     }));
   };
@@ -934,7 +962,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           actorCompany: currentOrg.name,
           reason: reason.trim(),
         });
-        return {
+        const updated: RfiRecord = {
           ...rfi,
           status: "Withdrawn",
           updatedAt: nowIso,
@@ -945,6 +973,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ),
           auditLog: [...rfi.auditLog, evt],
         };
+        if (isSupabaseConfigured()) {
+          void syncRfiRecordToSupabase(updated);
+          void insertAuditEventToSupabase(evt);
+        }
+        return updated;
       }),
     }));
     return { ok: true };
@@ -994,7 +1027,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             isLocked: false,
           },
         ];
-        return {
+        const updated: RfiRecord = {
           ...rfi,
           status: "Draft",
           currentRevision: nextRevNo,
@@ -1002,16 +1035,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           revisions,
           auditLog: [...rfi.auditLog, evt],
         };
+        if (isSupabaseConfigured()) {
+          void syncRfiRecordToSupabase(updated);
+          void insertAuditEventToSupabase(evt);
+        }
+        return updated;
       }),
     }));
     return { ok: true };
   };
 
   const addDelegation: AppContextValue["addDelegation"] = (d) => {
+    const del: Delegation = { ...d, id: newUuid() };
     setState((s) => ({
       ...s,
-      delegations: [...s.delegations, { ...d, id: `del-${Date.now()}` }],
+      delegations: [...s.delegations, del],
     }));
+    const sb = getSupabaseClient();
+    if (sb) {
+      void sb.from("delegations").insert({
+        id: del.id,
+        project_id: del.projectId,
+        from_person_id: del.fromPersonId,
+        to_person_id: del.toPersonId,
+        start_date: del.startDate,
+        end_date: del.endDate,
+      });
+    }
   };
 
   const updateProjectSla: AppContextValue["updateProjectSla"] = (projectId, slaConfig) => {
@@ -1019,6 +1069,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ...s,
       projects: s.projects.map((p) => (p.id === projectId ? { ...p, slaConfig } : p)),
     }));
+    const sb = getSupabaseClient();
+    if (sb) {
+      void sb.from("projects").update({ sla_config: slaConfig }).eq("id", projectId);
+    }
   };
 
   const resetDemoData = () => {

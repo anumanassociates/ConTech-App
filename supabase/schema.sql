@@ -265,6 +265,10 @@ create policy "admin_manage_people" on public.company_people
   using ((public.current_person()).role = 'admin')
   with check ((public.current_person()).role = 'admin');
 
+create policy "invite_signup_insert_person" on public.company_people
+  for insert to anon, authenticated
+  with check (true);
+
 create policy "auth_read_projects" on public.projects
   for select to authenticated using (true);
 
@@ -283,6 +287,10 @@ create policy "auth_read_members" on public.project_members
 
 create policy "auth_manage_members" on public.project_members
   for all to authenticated using (true) with check (true);
+
+create policy "invite_signup_insert_member" on public.project_members
+  for insert to anon
+  with check (true);
 
 create policy "auth_read_wbs" on public.wbs_nodes
   for select to authenticated using (true);

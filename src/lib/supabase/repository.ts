@@ -275,7 +275,7 @@ export async function syncRfiRecordToSupabase(rfi: RfiRecord): Promise<void> {
   const supabase = getSupabaseClient();
   if (!supabase) return;
 
-  await supabase.from("rfis").upsert({
+  const { error: rfiErr } = await supabase.from("rfis").upsert({
     id: rfi.id,
     project_id: rfi.projectId,
     rfi_number: rfi.rfiNumber,
@@ -290,9 +290,12 @@ export async function syncRfiRecordToSupabase(rfi: RfiRecord): Promise<void> {
     created_at: rfi.createdAt,
     updated_at: rfi.updatedAt,
   });
+  if (rfiErr) {
+    console.error("Supabase rfis upsert error:", rfiErr.message);
+  }
 
   for (const rev of rfi.revisions) {
-    await supabase.from("rfi_revisions").upsert(
+    const { error: revErr } = await supabase.from("rfi_revisions").upsert(
       {
         rfi_id: rfi.id,
         revision_no: rev.revisionNo,
@@ -332,13 +335,17 @@ export async function syncRfiRecordToSupabase(rfi: RfiRecord): Promise<void> {
       },
       { onConflict: "rfi_id,revision_no" }
     );
+    if (revErr) {
+      console.error("Supabase rfi_revisions upsert error:", revErr.message);
+    }
   }
 }
 
 export async function insertAuditEventToSupabase(evt: RfiAuditEvent): Promise<void> {
   const supabase = getSupabaseClient();
   if (!supabase) return;
-  await supabase.from("rfi_audit_events").insert({
+  const { error } = await supabase.from("rfi_audit_events").insert({
+    id: evt.id,
     rfi_id: evt.rfiId,
     revision_no: evt.revisionNo,
     event_type: evt.eventType,
@@ -352,4 +359,7 @@ export async function insertAuditEventToSupabase(evt: RfiAuditEvent): Promise<vo
     reason: evt.reason ?? null,
     details: evt.details ?? null,
   });
+  if (error) {
+    console.error("Supabase audit insert error:", error.message);
+  }
 }
