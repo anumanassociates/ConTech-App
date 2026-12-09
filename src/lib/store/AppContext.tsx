@@ -21,20 +21,41 @@ import {
   WbsNode,
 } from "../types";
 import {
+  AssetCxStage,
+  ByolClauseAnchor,
+  CdeState,
+  ChangeEventRecord,
+  ClassificationCrosswalkRule,
+  ClassificationNode,
   ContractBoqItem,
   DprEntryRecord,
+  DrawingPinCoords,
+  GatePassRecord,
   HindranceRecord,
   IpcBillRecord,
+  JurisdictionalCodeClause,
   ManpowerLogRecord,
   ModuleKey,
   MomMeetingRecord,
   MprReportRecord,
+  OrgByolDocument,
+  PermitNocRecord,
+  ProjectAssetRecord,
   ProjectDocumentRecord,
+  ProjectHandoverRecord,
   ProjectItemRecord,
+  ProjectMailRecord,
+  ProjectStageGateRecord,
+  PunchListItemRecord,
   QualityCheckRecord,
+  RfiModuleLink,
   SafetyRecord,
   ScheduleActivityRecord,
+  SiteInventoryRecord,
   SitePhotoRecord,
+  SubmittalMarRecord,
+  SuitabilityCode,
+  WbsClassificationMap,
 } from "../modules/types";
 import {
   compileMonthlyMprFromProjectData,
@@ -42,6 +63,8 @@ import {
   computeIpcMetrics,
   computeManDays,
 } from "../modules/calculations";
+import { getRegionProfileMeta } from "../global/regions";
+import { resolveCrosswalkForWbs } from "../global/codesCatalog";
 import {
   buildTemplateWbsNodes,
   computeNextWbsMetadata,
@@ -49,7 +72,12 @@ import {
   getWbsDescendantIds,
   MAX_WBS_DEPTH,
 } from "../wbs";
-import { createAuditEvent, validateRevisionForSubmit } from "../workflow";
+import {
+  createAuditEvent,
+  evaluateMarGateForWbs,
+  resolveDelegatedAuthority,
+  validateRevisionForSubmit,
+} from "../workflow";
 import { getSupabaseClient, isSupabaseConfigured } from "../supabase/client";
 import {
   deleteWbsNodesFromSupabase,
@@ -64,6 +92,7 @@ import {
 import {
   EMPTY_SUITE_MODULE_DATA,
   SuiteModuleData,
+  uploadByolPdfToStorage,
   upsertSuiteRow,
   upsertSuiteRowsBatch,
 } from "../supabase/modulesRepository";
@@ -82,6 +111,7 @@ import {
 
 const DEFAULT_ENABLED_MODULES: ModuleKey[] = [
   "rfi",
+  "submittals",
   "photos",
   "documents",
   "safety",
@@ -94,7 +124,10 @@ const DEFAULT_ENABLED_MODULES: ModuleKey[] = [
   "manpower",
   "schedule",
   "mom",
+  "permits",
   "dashboards",
+  "logistics",
+  "closeout",
 ];
 
 const EMPTY_AUTH: AuthSlice = {
@@ -182,6 +215,23 @@ async function loadDemoSeedBundle(): Promise<AppState> {
     manpowerLogs: modSeed.SEED_MANPOWER_LOGS,
     scheduleActivities: modSeed.SEED_SCHEDULE_ACTIVITIES,
     momMeetings: modSeed.SEED_MOMS,
+    classificationNodes: modSeed.SEED_CLASSIFICATIONS,
+    wbsClassificationMaps: modSeed.SEED_WBS_CLASSIFICATION_MAPS,
+    codeClauses: modSeed.SEED_CLAUSES,
+    crosswalkRules: modSeed.SEED_CROSSWALK,
+    submittals: modSeed.SEED_SUBMITTALS,
+    permitsNoc: modSeed.SEED_PERMITS_NOC,
+    byolDocuments: modSeed.SEED_BYOL_DOCUMENTS,
+    byolClauseAnchors: modSeed.SEED_BYOL_ANCHORS,
+    rfiModuleLinks: modSeed.SEED_RFI_MODULE_LINKS,
+    stageGates: modSeed.SEED_STAGE_GATES,
+    projectMail: modSeed.SEED_PROJECT_MAIL,
+    changeEvents: modSeed.SEED_CHANGE_EVENTS,
+    gatePasses: modSeed.SEED_GATE_PASSES,
+    inventoryLedger: modSeed.SEED_INVENTORY_LEDGER,
+    projectAssets: modSeed.SEED_PROJECT_ASSETS,
+    punchListItems: modSeed.SEED_PUNCH_LIST_ITEMS,
+    handoverRecords: modSeed.SEED_HANDOVER_RECORDS,
     currentUserId: "usr-sarah",
   };
 }
@@ -314,12 +364,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!active) return;
         if (raw) {
           const parsed = JSON.parse(raw) as Partial<AppState>;
-          const mergedProjects = (parsed.projects ?? fallbackDemo.projects).map((p) => ({
-            ...p,
-            projectType: p.projectType ?? "commercial",
-            wbsMode: p.wbsMode ?? "hybrid",
-            enabledModules: p.enabledModules ?? [...DEFAULT_ENABLED_MODULES],
-          }));
+          const mergedProjects = (parsed.projects ?? fallbackDemo.projects).map((p) => {
+            const existingMods = p.enabledModules ?? [...DEFAULT_ENABLED_MODULES];
+            const upgradedMods =
+              existingMods.length >= 12
+                ? Array.from(
+                    new Set<ModuleKey>([
+                      ...existingMods,
+                      "submittals",
+                      "permits",
+                      "logistics",
+                      "closeout",
+                    ])
+                  )
+                : existingMods;
+            return {
+              ...p,
+              projectType: p.projectType ?? "commercial",
+              regionProfile: p.regionProfile ?? "india",
+              classificationStandard: p.classificationStandard ?? "cpwd_is",
+              commercialMode: p.commercialMode ?? "boq_sor",
+              taxConfig: p.taxConfig ?? {
+                taxType: "GST",
+                ratePct: 18,
+                splitMode: "cgst_sgst",
+                tdsPct: 2,
+              },
+              wbsMode: p.wbsMode ?? "hybrid",
+              enabledModules: upgradedMods,
+            };
+          });
           setAuth({
             orgs: parsed.orgs ?? fallbackDemo.orgs,
             people: parsed.people ?? fallbackDemo.people,
@@ -352,6 +426,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             scheduleActivities:
               parsed.scheduleActivities ?? fallbackDemo.scheduleActivities,
             momMeetings: parsed.momMeetings ?? fallbackDemo.momMeetings,
+            classificationNodes:
+              parsed.classificationNodes ?? fallbackDemo.classificationNodes,
+            wbsClassificationMaps:
+              parsed.wbsClassificationMaps ?? fallbackDemo.wbsClassificationMaps,
+            codeClauses: parsed.codeClauses ?? fallbackDemo.codeClauses,
+            crosswalkRules: parsed.crosswalkRules ?? fallbackDemo.crosswalkRules,
+            submittals: parsed.submittals ?? fallbackDemo.submittals,
+            permitsNoc: parsed.permitsNoc ?? fallbackDemo.permitsNoc,
+            byolDocuments: parsed.byolDocuments ?? fallbackDemo.byolDocuments,
+            byolClauseAnchors:
+              parsed.byolClauseAnchors ?? fallbackDemo.byolClauseAnchors,
+            rfiModuleLinks: parsed.rfiModuleLinks ?? fallbackDemo.rfiModuleLinks,
+            stageGates: parsed.stageGates ?? fallbackDemo.stageGates,
+            projectMail: parsed.projectMail ?? fallbackDemo.projectMail,
+            changeEvents: parsed.changeEvents ?? fallbackDemo.changeEvents,
+            gatePasses: parsed.gatePasses ?? fallbackDemo.gatePasses,
+            inventoryLedger: parsed.inventoryLedger ?? fallbackDemo.inventoryLedger,
+            projectAssets: parsed.projectAssets ?? fallbackDemo.projectAssets,
+            punchListItems: parsed.punchListItems ?? fallbackDemo.punchListItems,
+            handoverRecords: parsed.handoverRecords ?? fallbackDemo.handoverRecords,
           });
         } else {
           setAuth({
@@ -382,6 +476,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             manpowerLogs: fallbackDemo.manpowerLogs,
             scheduleActivities: fallbackDemo.scheduleActivities,
             momMeetings: fallbackDemo.momMeetings,
+            classificationNodes: fallbackDemo.classificationNodes,
+            wbsClassificationMaps: fallbackDemo.wbsClassificationMaps,
+            codeClauses: fallbackDemo.codeClauses,
+            crosswalkRules: fallbackDemo.crosswalkRules,
+            submittals: fallbackDemo.submittals,
+            permitsNoc: fallbackDemo.permitsNoc,
+            byolDocuments: fallbackDemo.byolDocuments,
+            byolClauseAnchors: fallbackDemo.byolClauseAnchors,
+            rfiModuleLinks: fallbackDemo.rfiModuleLinks,
+            stageGates: fallbackDemo.stageGates,
+            projectMail: fallbackDemo.projectMail,
+            changeEvents: fallbackDemo.changeEvents,
+            gatePasses: fallbackDemo.gatePasses,
+            inventoryLedger: fallbackDemo.inventoryLedger,
+            projectAssets: fallbackDemo.projectAssets,
+            punchListItems: fallbackDemo.punchListItems,
+            handoverRecords: fallbackDemo.handoverRecords,
           });
         }
       } catch {
@@ -522,6 +633,85 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               prev.momMeetings,
               projectId,
               workspace.suiteData.momMeetings
+            ),
+            classificationNodes:
+              workspace.suiteData.classificationNodes.length > 0
+                ? workspace.suiteData.classificationNodes
+                : prev.classificationNodes,
+            wbsClassificationMaps:
+              workspace.suiteData.wbsClassificationMaps.length > 0
+                ? workspace.suiteData.wbsClassificationMaps
+                : prev.wbsClassificationMaps,
+            codeClauses:
+              workspace.suiteData.codeClauses.length > 0
+                ? workspace.suiteData.codeClauses
+                : prev.codeClauses,
+            crosswalkRules:
+              workspace.suiteData.crosswalkRules.length > 0
+                ? workspace.suiteData.crosswalkRules
+                : prev.crosswalkRules,
+            submittals: mergeByProject(
+              prev.submittals,
+              projectId,
+              workspace.suiteData.submittals
+            ),
+            permitsNoc: mergeByProject(
+              prev.permitsNoc,
+              projectId,
+              workspace.suiteData.permitsNoc
+            ),
+            byolDocuments:
+              workspace.suiteData.byolDocuments.length > 0
+                ? workspace.suiteData.byolDocuments
+                : prev.byolDocuments,
+            byolClauseAnchors:
+              workspace.suiteData.byolClauseAnchors.length > 0
+                ? workspace.suiteData.byolClauseAnchors
+                : prev.byolClauseAnchors,
+            rfiModuleLinks: mergeByProject(
+              prev.rfiModuleLinks,
+              projectId,
+              workspace.suiteData.rfiModuleLinks
+            ),
+            stageGates: mergeByProject(
+              prev.stageGates,
+              projectId,
+              workspace.suiteData.stageGates
+            ),
+            projectMail: mergeByProject(
+              prev.projectMail,
+              projectId,
+              workspace.suiteData.projectMail
+            ),
+            changeEvents: mergeByProject(
+              prev.changeEvents,
+              projectId,
+              workspace.suiteData.changeEvents
+            ),
+            gatePasses: mergeByProject(
+              prev.gatePasses,
+              projectId,
+              workspace.suiteData.gatePasses
+            ),
+            inventoryLedger: mergeByProject(
+              prev.inventoryLedger,
+              projectId,
+              workspace.suiteData.inventoryLedger
+            ),
+            projectAssets: mergeByProject(
+              prev.projectAssets,
+              projectId,
+              workspace.suiteData.projectAssets
+            ),
+            punchListItems: mergeByProject(
+              prev.punchListItems,
+              projectId,
+              workspace.suiteData.punchListItems
+            ),
+            handoverRecords: mergeByProject(
+              prev.handoverRecords,
+              projectId,
+              workspace.suiteData.handoverRecords
             ),
           }));
         } finally {
@@ -983,6 +1173,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         manpowerLogs: demo.manpowerLogs,
         scheduleActivities: demo.scheduleActivities,
         momMeetings: demo.momMeetings,
+        classificationNodes: demo.classificationNodes,
+        wbsClassificationMaps: demo.wbsClassificationMaps,
+        codeClauses: demo.codeClauses,
+        crosswalkRules: demo.crosswalkRules,
+        submittals: demo.submittals,
+        permitsNoc: demo.permitsNoc,
+        byolDocuments: demo.byolDocuments,
+        byolClauseAnchors: demo.byolClauseAnchors,
+        rfiModuleLinks: demo.rfiModuleLinks,
+        stageGates: demo.stageGates,
+        projectMail: demo.projectMail,
+        changeEvents: demo.changeEvents,
+        gatePasses: demo.gatePasses,
+        inventoryLedger: demo.inventoryLedger,
+        projectAssets: demo.projectAssets,
+        punchListItems: demo.punchListItems,
+        handoverRecords: demo.handoverRecords,
       });
       try {
         localStorage.removeItem(STORAGE_KEY);
@@ -997,6 +1204,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     (p) => {
       const projId = newUuid();
       const projectType = p.projectType ?? "commercial";
+      const regionMeta = getRegionProfileMeta(p.regionProfile);
       const curUser = authRef.current.people.find(
         (x) => x.id === authRef.current.currentUserId
       );
@@ -1005,11 +1213,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         name: p.name,
         clientName: p.clientName,
         location: p.location,
-        currency: p.currency,
+        currency: p.currency ?? regionMeta.defaultCurrency,
         scheduleType: p.scheduleType,
         startDate: p.startDate,
         endDate: p.endDate,
         projectType,
+        regionProfile: p.regionProfile ?? regionMeta.key,
+        classificationStandard:
+          p.classificationStandard ?? regionMeta.defaultClassification,
+        commercialMode: p.commercialMode ?? regionMeta.defaultCommercialMode,
+        taxConfig: p.taxConfig ?? regionMeta.defaultTaxConfig,
+        authorityHoldGating: Boolean(p.authorityHoldGating),
+        marStrictGate: Boolean(p.marStrictGate),
         wbsMode: p.wbsMode ?? "hybrid",
         id: projId,
         pmName: curUser ? `${curUser.firstName} ${curUser.lastName}` : "Siddharth Deore",
@@ -1072,7 +1287,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
         const sb = getSupabaseClient();
         if (sb) {
-          const { error } = await sb.from("projects").insert({
+          const baseInsert = {
             id: newProj.id,
             code: newProj.code,
             name: newProj.name,
@@ -1088,8 +1303,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             modules: newProj.modules,
             enabled_modules: newProj.enabledModules,
             sla_config: newProj.slaConfig,
+          };
+          const { error: err005 } = await sb.from("projects").insert({
+            ...baseInsert,
+            region_profile: newProj.regionProfile,
+            classification_standard: newProj.classificationStandard,
+            commercial_mode: newProj.commercialMode,
+            tax_config: newProj.taxConfig,
+            authority_hold_gating: newProj.authorityHoldGating,
+            mar_strict_gate: newProj.marStrictGate,
           });
-          if (!error) {
+          let insertOk = !err005;
+          if (err005) {
+            const { error: fallbackErr } = await sb.from("projects").insert({
+              ...baseInsert,
+              currency: newProj.currency === "USD" ? "USD" : "INR",
+            });
+            insertOk = !fallbackErr;
+          }
+          if (insertOk) {
             const nodesToSave = catalogWbs.length > 0 ? catalogWbs : templateNodes;
             if (nodesToSave.length > 0) await upsertWbsNodesToSupabase(nodesToSave);
             if (catalogItems.length > 0) {
@@ -1227,11 +1459,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     (nodeId) => {
       const idsToDelete = getWbsDescendantIds(projRef.current.wbsNodes, nodeId);
       const deleteSet = new Set(idsToDelete);
+
+      // Enforce ON DELETE RESTRICT when referenced by RFIs/IRs or MAR Submittals
+      const linkedRfiCount = rfiRef.current.rfis.filter((r) =>
+        r.revisions.some((rev) => rev.wbsNodeId && deleteSet.has(rev.wbsNodeId))
+      ).length;
+      const linkedMarCount = suiteRef.current.submittals.filter(
+        (s) => s.wbsNodeId && deleteSet.has(s.wbsNodeId)
+      ).length;
+
+      if (linkedRfiCount > 0 || linkedMarCount > 0) {
+        return {
+          ok: false,
+          error: `Blocked (ON DELETE RESTRICT): ${linkedRfiCount} RFI/IR(s) and ${linkedMarCount} MAR/Submittal(s) reference this WBS branch. Disable Allow RFI instead of deleting.`,
+        };
+      }
+
       setProj((prev) => ({
         ...prev,
         wbsNodes: prev.wbsNodes.filter((n) => !deleteSet.has(n.id)),
       }));
       if (isSupabaseConfigured()) void deleteWbsNodesFromSupabase(idsToDelete);
+      return { ok: true };
     },
     [setProj]
   );
@@ -1432,6 +1681,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [setProj]
   );
 
+  const updateProjectRegionalConfig: ProjectContextValue["updateProjectRegionalConfig"] =
+    useCallback(
+      (projectId, patch) => {
+        setProj((prev) => ({
+          ...prev,
+          projects: prev.projects.map((p) =>
+            p.id === projectId ? { ...p, ...patch } : p
+          ),
+        }));
+        const sb = getSupabaseClient();
+        if (sb) {
+          const sqlPatch: Record<string, unknown> = {};
+          if (patch.regionProfile !== undefined) sqlPatch.region_profile = patch.regionProfile;
+          if (patch.classificationStandard !== undefined)
+            sqlPatch.classification_standard = patch.classificationStandard;
+          if (patch.commercialMode !== undefined) sqlPatch.commercial_mode = patch.commercialMode;
+          if (patch.currency !== undefined) sqlPatch.currency = patch.currency;
+          if (patch.taxConfig !== undefined) sqlPatch.tax_config = patch.taxConfig;
+          if (patch.authorityHoldGating !== undefined)
+            sqlPatch.authority_hold_gating = patch.authorityHoldGating;
+          if (patch.marStrictGate !== undefined) sqlPatch.mar_strict_gate = patch.marStrictGate;
+          if (Object.keys(sqlPatch).length > 0) {
+            void sb.from("projects").update(sqlPatch).eq("id", projectId);
+          }
+        }
+      },
+      [setProj]
+    );
+
   const addTemplate: ProjectContextValue["addTemplate"] = useCallback(
     (t) => {
       const tpl: ChecklistTemplate = { ...t, id: newUuid() };
@@ -1538,12 +1816,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const projectWbs = projRef.current.wbsNodes.filter(
           (n) => n.projectId === projectId
         );
+        const tpl = projRef.current.templates.find(
+          (t) => t.id === candidateRev.templateId
+        );
         const errors = validateRevisionForSubmit(
           candidateRev,
           projectObj.slaConfig,
           Date.now(),
-          projectWbs
+          projectWbs,
+          tpl
         );
+
+        // V3.1 MAR Pre-Approval Gate on Inspection Requests (WIR/IR)
+        if (candidateRev.rfiCategory !== "Request for Information" && candidateRev.wbsNodeId) {
+          const marGate = evaluateMarGateForWbs({
+            project: projectObj,
+            wbsNodeId: candidateRev.wbsNodeId,
+            wbsMaps: suiteRef.current.wbsClassificationMaps,
+            crosswalkRules: suiteRef.current.crosswalkRules,
+            submittals: suiteRef.current.submittals,
+          });
+          if (marGate.blocking && !marGate.satisfied && marGate.message) {
+            errors.push(marGate.message);
+          } else if (marGate.approvedMar && !candidateRev.linkedMarId) {
+            candidateRev.linkedMarId = marGate.approvedMar.id;
+          }
+        }
+
         if (errors.length > 0) return { ok: false, errors };
       }
 
@@ -1557,7 +1856,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           .toUpperCase()
           .slice(0, 3) || "CIV";
       const isInfoReq = candidateRev.rfiCategory === "Request for Information";
-      const kindCode = isInfoReq ? "RFI" : "IR";
+      const region = projectObj.regionProfile ?? "india";
+      const kindCode = isInfoReq
+        ? "RFI"
+        : region === "gcc"
+        ? "WIR"
+        : region === "usa" || region === "europe"
+        ? "QAI"
+        : "IR";
       const countOfKind = rfiRef.current.rfis.filter((r) => {
         if (r.projectId !== projectId) return false;
         const cur = r.revisions.find((x) => x.revisionNo === r.currentRevision);
@@ -1569,6 +1875,52 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         : `${projSlug}-${discSlug}-${kindCode}-${String(
             (isInfoReq ? 1 : 417) + countOfKind
           ).padStart(4, "0")}`;
+
+      // Consolidated PRD Hook: Auto-Draft Hindrance when costOrTimeImpact = true on Submit
+      let draftedHindrance: HindranceRecord | undefined;
+      let draftedHinLink: RfiModuleLink | undefined;
+      if (submitNow && candidateRev.costOrTimeImpact) {
+        if (!candidateRev.linkedHindranceId) {
+          const hinNo = `HIN-${String(suiteRef.current.hindrances.length + 5).padStart(3, "0")}`;
+          const today = nowIso.slice(0, 10);
+          draftedHindrance = {
+            id: newUuid(),
+            projectId,
+            contractorOrgId: curOrg.type === "contractor" ? curOrg.id : undefined,
+            hindranceNo: hinNo,
+            raisedDate: today,
+            category: "Client decision",
+            locationText: candidateRev.subLocation || candidateRev.tower,
+            wbsPath: candidateRev.wbsPath,
+            startDate: today,
+            daysLost: 1,
+            responsibleParty: "Client",
+            description: `Auto-drafted from ${rfiNumber}: ${candidateRev.workDescription.slice(0, 160)}`,
+            criticalPathImpact: true,
+            status: "Open",
+            linkedLetterRef: rfiNumber,
+            extraData: { linkedRfiNumber: rfiNumber, linkedRfiId: targetId },
+          };
+          candidateRev.linkedHindranceId = draftedHindrance.id;
+          candidateRev.linkedReference = hinNo;
+          draftedHinLink = {
+            id: newUuid(),
+            projectId,
+            contractorOrgId: curOrg.type === "contractor" ? curOrg.id : undefined,
+            rfiId: targetId,
+            rfiRevisionNo: revNo,
+            rfiNumber,
+            wbsNodeId: candidateRev.wbsNodeId,
+            discipline: candidateRev.discipline,
+            targetModule: "hindrance",
+            targetRecordId: draftedHindrance.id,
+            targetRecordRef: hinNo,
+            linkReason: "Auto-drafted on submit via Cost / Time Impact Flag",
+            createdBy: `${curUser.firstName} ${curUser.lastName}`,
+            createdAt: nowIso,
+          };
+        }
+      }
 
       const evt = createAuditEvent({
         rfiId: targetId,
@@ -1616,6 +1968,53 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setRfiSlice((prev) => ({ ...prev, rfis: [savedRfi, ...prev.rfis] }));
       }
 
+      if (draftedHindrance) {
+        setSuite((prev) => ({
+          ...prev,
+          hindrances: [draftedHindrance!, ...prev.hindrances],
+          rfiModuleLinks: draftedHinLink
+            ? [draftedHinLink, ...prev.rfiModuleLinks]
+            : prev.rfiModuleLinks,
+        }));
+        if (isSupabaseConfigured()) {
+          void upsertSuiteRow("hindrances", {
+            id: draftedHindrance.id,
+            project_id: draftedHindrance.projectId,
+            contractor_org_id: draftedHindrance.contractorOrgId ?? null,
+            hindrance_no: draftedHindrance.hindranceNo,
+            raised_date: draftedHindrance.raisedDate,
+            category: draftedHindrance.category,
+            location_text: draftedHindrance.locationText,
+            wbs_path: draftedHindrance.wbsPath ?? null,
+            start_date: draftedHindrance.startDate,
+            days_lost: draftedHindrance.daysLost,
+            responsible_party: draftedHindrance.responsibleParty,
+            description: draftedHindrance.description,
+            critical_path_impact: draftedHindrance.criticalPathImpact,
+            status: draftedHindrance.status,
+            linked_letter_ref: draftedHindrance.linkedLetterRef ?? null,
+            extra_data: draftedHindrance.extraData,
+          });
+          if (draftedHinLink) {
+            void upsertSuiteRow("rfi_module_links", {
+              id: draftedHinLink.id,
+              project_id: draftedHinLink.projectId,
+              contractor_org_id: draftedHinLink.contractorOrgId ?? null,
+              rfi_id: draftedHinLink.rfiId,
+              rfi_revision_no: draftedHinLink.rfiRevisionNo,
+              rfi_number: draftedHinLink.rfiNumber,
+              wbs_node_id: draftedHinLink.wbsNodeId ?? null,
+              discipline: draftedHinLink.discipline,
+              target_module: draftedHinLink.targetModule,
+              target_record_id: draftedHinLink.targetRecordId,
+              target_record_ref: draftedHinLink.targetRecordRef,
+              link_reason: draftedHinLink.linkReason,
+              created_by: draftedHinLink.createdBy,
+            });
+          }
+        }
+      }
+
       if (isSupabaseConfigured()) {
         void (async () => {
           const uploaded = await Promise.all(
@@ -1657,6 +2056,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         rfis: prev.rfis.map((rfi) => {
           if (rfi.id !== rfiId) return rfi;
+          const delegated = resolveDelegatedAuthority({
+            delegations: projRef.current.delegations,
+            people: authRef.current.people,
+            currentUser: curUser,
+            projectId: rfi.projectId,
+          });
           const isReassign = Boolean(rfi.assignedToPersonId);
           const evt = createAuditEvent({
             rfiId,
@@ -1665,6 +2070,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             actor: curUser,
             actorRole: curUser.role,
             actorCompany: curOrg.name,
+            onBehalfOfName: delegated.onBehalfOfName,
             reason,
             details: `${isReassign ? "Reassigned" : "Assigned"} to ${inspectorName}`,
           });
@@ -1770,6 +2176,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           );
           if (!curRev) return rfi;
 
+          const projectObj = projRef.current.projects.find((p) => p.id === rfi.projectId);
+          const delegated = resolveDelegatedAuthority({
+            delegations: projRef.current.delegations,
+            people: authRef.current.people,
+            currentUser: curUser,
+            projectId: rfi.projectId,
+          });
+          const crosswalk = resolveCrosswalkForWbs({
+            wbsNodeId: curRev.wbsNodeId,
+            regionProfile: projectObj?.regionProfile,
+            wbsMaps: suiteRef.current.wbsClassificationMaps,
+            classificationNodes: suiteRef.current.classificationNodes,
+            crosswalkRules: suiteRef.current.crosswalkRules,
+            codeClauses: suiteRef.current.codeClauses,
+          });
+          const needsAuthorityWitness =
+            Boolean(projectObj?.authorityHoldGating) &&
+            crosswalk.requiresAuthoritySignoff &&
+            (decision === "Approved" || decision === "Approved with comments");
+
           const evt = createAuditEvent({
             rfiId,
             revisionNo: rfi.currentRevision,
@@ -1777,8 +2203,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             actor: curUser,
             actorRole: curUser.role,
             actorCompany: curOrg.name,
+            onBehalfOfName: delegated.onBehalfOfName,
             reason: decision,
-            details: officialRemarks.trim() || "Approved",
+            details: needsAuthorityWitness
+              ? `${officialRemarks.trim() || decision} · Awaiting Authority Witness Hold Sign-Off`
+              : officialRemarks.trim() || "Approved",
           });
 
           const updatedCurRev: RfiRevision = {
@@ -1789,6 +2218,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             decision,
             officialRemarks: officialRemarks.trim() || undefined,
             qcAttachments,
+            authorityHoldStatus: needsAuthorityWitness
+              ? "Pending Authority Witness"
+              : "Not Required",
             isLocked: true,
           };
 
@@ -1917,8 +2349,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ? authRef.current.orgs.find((o) => o.id === curUser.orgId)
         : undefined;
       if (!curUser || !curOrg) return { ok: false, error: "Not signed in." };
-      if (curUser.role !== "pm_qc") {
-        return { ok: false, error: "Only QC-side PM can revoke an approval." };
+      const targetRfi = rfiRef.current.rfis.find((r) => r.id === rfiId);
+      const delegated = targetRfi
+        ? resolveDelegatedAuthority({
+            delegations: projRef.current.delegations,
+            people: authRef.current.people,
+            currentUser: curUser,
+            projectId: targetRfi.projectId,
+          })
+        : { actingRoles: [curUser.role], onBehalfOfName: undefined };
+      if (!delegated.actingRoles.includes("pm_qc")) {
+        return { ok: false, error: "Only QC-side PM (or active delegate) can revoke an approval." };
       }
       if (!reason.trim()) return { ok: false, error: "Revocation reason is required." };
       const nowIso = new Date().toISOString();
@@ -1938,6 +2379,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             actor: curUser,
             actorRole: curUser.role,
             actorCompany: curOrg.name,
+            onBehalfOfName: delegated.onBehalfOfName,
             reason: reason.trim(),
           });
           const nextRevNo = rfi.currentRevision + 1;
@@ -1984,6 +2426,79 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [setRfiSlice]
   );
+
+  const recordAuthorityClearance: RfiContextValue["recordAuthorityClearance"] =
+    useCallback(
+      (rfiId, clearanceRef, remarks) => {
+        const curUser = authRef.current.people.find(
+          (p) => p.id === authRef.current.currentUserId
+        );
+        const curOrg = curUser
+          ? authRef.current.orgs.find((o) => o.id === curUser.orgId)
+          : undefined;
+        if (!curUser || !curOrg) return { ok: false, error: "Not signed in." };
+        const target = rfiRef.current.rfis.find((r) => r.id === rfiId);
+        if (!target) return { ok: false, error: "RFI not found." };
+        const delegated = resolveDelegatedAuthority({
+          delegations: projRef.current.delegations,
+          people: authRef.current.people,
+          currentUser: curUser,
+          projectId: target.projectId,
+        });
+        const canClear =
+          delegated.actingRoles.includes("pm_qc") ||
+          curUser.role === "client" ||
+          curUser.role === "admin";
+        if (!canClear) {
+          return {
+            ok: false,
+            error: "Only Client / Authority Witness, QC PM, or Admin can clear an Authority Hold.",
+          };
+        }
+        const nowIso = new Date().toISOString();
+        const actorDisplay = `${curUser.firstName} ${curUser.lastName}`;
+        setRfiSlice((prev) => ({
+          ...prev,
+          rfis: prev.rfis.map((rfi) => {
+            if (rfi.id !== rfiId) return rfi;
+            const evt = createAuditEvent({
+              rfiId,
+              revisionNo: rfi.currentRevision,
+              eventType: "Authority Cleared",
+              actor: curUser,
+              actorRole: curUser.role,
+              actorCompany: curOrg.name,
+              onBehalfOfName: delegated.onBehalfOfName,
+              reason: clearanceRef?.trim() || "Authority Witness Signed Off",
+              details: remarks?.trim() || "Authority Hold Point cleared for work progression",
+            });
+            const updated: RfiRecord = {
+              ...rfi,
+              updatedAt: nowIso,
+              revisions: rfi.revisions.map((rev) =>
+                rev.revisionNo === rfi.currentRevision
+                  ? {
+                      ...rev,
+                      authorityHoldStatus: "Authority Cleared",
+                      authoritySignedByName: actorDisplay,
+                      authoritySignedAt: nowIso,
+                      authorityClearanceRef: clearanceRef?.trim() || undefined,
+                    }
+                  : rev
+              ),
+              auditLog: [...rfi.auditLog, evt],
+            };
+            if (isSupabaseConfigured()) {
+              void syncRfiRecordToSupabase(updated, rfi.currentRevision);
+              void insertAuditEventToSupabase(evt);
+            }
+            return updated;
+          }),
+        }));
+        return { ok: true };
+      },
+      [setRfiSlice]
+    );
 
   const loadRfiAttachments: RfiContextValue["loadRfiAttachments"] = useCallback(
     async (rfiId) => {
@@ -2083,6 +2598,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           linked_rfi_number: rec.linkedRfiNumber ?? null,
           access_permission: rec.accessPermission,
           file_name: rec.fileName ?? null,
+          file_storage_path: rec.fileStoragePath ?? null,
+          file_mime_type: rec.fileMimeType ?? null,
+          file_url: rec.fileStoragePath ? null : rec.fileUrl ?? null,
+          cde_state: rec.cdeState ?? "WIP",
+          suitability_code: rec.suitabilityCode ?? "S0",
           extra_data: rec.extraData,
         });
       }
@@ -2165,6 +2685,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           induction_summary: rec.inductionSummary ?? null,
           equipment_fitness_summary: rec.equipmentFitnessSummary ?? null,
           emergency_drill_summary: rec.emergencyDrillSummary ?? null,
+          safety_category: rec.safetyCategory ?? "inspection",
+          loto_tag_no: rec.lotoTagNo ?? null,
+          swppp_metric: rec.swpppMetric ?? null,
+          pin_coords: rec.pinCoords ?? null,
           extra_data: rec.extraData,
         });
       }
@@ -2233,6 +2757,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ld_clause: rec.ldClause ?? null,
           subcontractor_summary: rec.subcontractorSummary ?? null,
           eot_summary: rec.eotSummary ?? null,
+          coi_expiry_date: rec.coiExpiryDate ?? null,
+          bond_expiry_date: rec.bondExpiryDate ?? null,
           extra_data: rec.extraData,
         });
       }
@@ -2361,6 +2887,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           utr_number: rec.utrNumber ?? null,
           cumulative_billed_pct: rec.cumulativeBilledPct,
           status: rec.status,
+          lien_waiver_status: rec.lienWaiverStatus ?? "Not Required",
+          retention_release_stage: rec.retentionReleaseStage ?? "Held",
           extra_data: rec.extraData,
         });
       }
@@ -2370,7 +2898,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const advanceIpcStatus: SuiteModulesContextValue["advanceIpcStatus"] = useCallback(
-    (id, status, utrNumber) => {
+    (id, status, utrNumber, lienWaiverStatus, retentionReleaseStage) => {
       const today = new Date().toISOString().slice(0, 10);
       let target: IpcBillRecord | undefined;
       setSuite((prev) => ({
@@ -2385,6 +2913,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               status === "Client Approved" ? today : b.clientApprovedAt,
             paymentReceivedAt: status === "Paid" ? today : b.paymentReceivedAt,
             utrNumber: utrNumber ?? b.utrNumber,
+            lienWaiverStatus: lienWaiverStatus ?? b.lienWaiverStatus,
+            retentionReleaseStage: retentionReleaseStage ?? b.retentionReleaseStage,
           };
           return target;
         }),
@@ -2399,6 +2929,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           client_approved_at: target.clientApprovedAt ?? null,
           payment_received_at: target.paymentReceivedAt ?? null,
           utr_number: target.utrNumber ?? null,
+          lien_waiver_status: target.lienWaiverStatus ?? "Not Required",
+          retention_release_stage: target.retentionReleaseStage ?? "Held",
         });
       }
     },
@@ -2593,6 +3125,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           next_followup_date: rec.nextFollowupDate ?? null,
           status: rec.status,
           linked_letter_ref: rec.linkedLetterRef ?? null,
+          fidic_notice_due_at: rec.fidicNoticeDueAt ?? null,
+          fidic_notice_submitted: Boolean(rec.fidicNoticeSubmitted),
+          fidic_notice_ref: rec.fidicNoticeRef ?? null,
           extra_data: rec.extraData,
         });
       }
@@ -2702,6 +3237,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             resource_loading: rec.resourceLoading ?? null,
             revised_version: rec.revisedVersion ?? null,
             working_calendar: rec.workingCalendar ?? null,
+            lps_status: rec.lpsStatus ?? "Lookahead",
+            ppc_completed: rec.ppcCompleted ?? null,
             extra_data: rec.extraData,
           });
         }
@@ -2808,6 +3345,1226 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       [setSuite]
     );
 
+  // --- V3.1 Global Engine, MAR, Permits, BYOL Vault & Cross-Module Hooks ---
+  const addClassificationNode: SuiteModulesContextValue["addClassificationNode"] =
+    useCallback(
+      (node) => {
+        const created: ClassificationNode = { ...node, id: newUuid() };
+        setSuite((prev) => ({
+          ...prev,
+          classificationNodes: [...prev.classificationNodes, created],
+        }));
+        if (isSupabaseConfigured()) {
+          void upsertSuiteRow("classification_nodes", {
+            id: created.id,
+            standard: created.standard,
+            code: created.code,
+            title: created.title,
+            parent_code: created.parentCode ?? null,
+            level: created.level,
+          });
+        }
+        return created;
+      },
+      [setSuite]
+    );
+
+  const mapWbsToClassification: SuiteModulesContextValue["mapWbsToClassification"] =
+    useCallback(
+      (mapItem) => {
+        setSuite((prev) => {
+          const filtered = prev.wbsClassificationMaps.filter(
+            (m) =>
+              !(
+                m.wbsNodeId === mapItem.wbsNodeId &&
+                m.classificationNodeId === mapItem.classificationNodeId
+              )
+          );
+          return {
+            ...prev,
+            wbsClassificationMaps: [...filtered, mapItem],
+          };
+        });
+        const sb = getSupabaseClient();
+        if (sb) {
+          void sb.from("wbs_classification_map").upsert({
+            wbs_node_id: mapItem.wbsNodeId,
+            classification_node_id: mapItem.classificationNodeId,
+            is_primary: mapItem.isPrimary,
+          });
+        }
+      },
+      [setSuite]
+    );
+
+  const unmapWbsClassification: SuiteModulesContextValue["unmapWbsClassification"] =
+    useCallback(
+      (wbsNodeId, classificationNodeId) => {
+        setSuite((prev) => ({
+          ...prev,
+          wbsClassificationMaps: prev.wbsClassificationMaps.filter(
+            (m) =>
+              !(
+                m.wbsNodeId === wbsNodeId &&
+                m.classificationNodeId === classificationNodeId
+              )
+          ),
+        }));
+        const sb = getSupabaseClient();
+        if (sb) {
+          void sb
+            .from("wbs_classification_map")
+            .delete()
+            .eq("wbs_node_id", wbsNodeId)
+            .eq("classification_node_id", classificationNodeId);
+        }
+      },
+      [setSuite]
+    );
+
+  const addCodeClause: SuiteModulesContextValue["addCodeClause"] = useCallback(
+    (clause) => {
+      const created: JurisdictionalCodeClause = { ...clause, id: newUuid() };
+      setSuite((prev) => ({
+        ...prev,
+        codeClauses: [...prev.codeClauses, created],
+      }));
+      if (isSupabaseConfigured()) {
+        void upsertSuiteRow("jurisdictional_code_clauses", {
+          id: created.id,
+          region_profile: created.regionProfile,
+          jurisdiction_code: created.jurisdictionCode,
+          code_family: created.codeFamily,
+          clause_number: created.clauseNumber,
+          clause_title: created.clauseTitle,
+          testing_standard: created.testingStandard ?? null,
+          acceptance_summary: created.acceptanceSummary ?? null,
+        });
+      }
+      return created;
+    },
+    [setSuite]
+  );
+
+  const addCrosswalkRule: SuiteModulesContextValue["addCrosswalkRule"] = useCallback(
+    (rule) => {
+      const created: ClassificationCrosswalkRule = { ...rule, id: newUuid() };
+      setSuite((prev) => ({
+        ...prev,
+        crosswalkRules: [...prev.crosswalkRules, created],
+      }));
+      if (isSupabaseConfigured()) {
+        void upsertSuiteRow("classification_code_crosswalk", {
+          id: created.id,
+          classification_node_id: created.classificationNodeId,
+          clause_id: created.clauseId,
+          point_type: created.pointType,
+          requires_authority_signoff: created.requiresAuthoritySignoff,
+          requires_mar_approval: created.requiresMarApproval,
+          checklist_template_id: created.checklistTemplateId ?? null,
+        });
+      }
+      return created;
+    },
+    [setSuite]
+  );
+
+  const addSubmittalMar: SuiteModulesContextValue["addSubmittalMar"] = useCallback(
+    (subInput) => {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      if (
+        subInput.status !== "Draft" &&
+        subInput.certificateExpiry &&
+        subInput.certificateExpiry < todayIso
+      ) {
+        return {
+          ok: false,
+          error: `Compliance certificate (${subInput.certificateType ?? "Cert"}) expired on ${subInput.certificateExpiry}. Upload a renewed certificate before submitting.`,
+        };
+      }
+      const projectObj = projRef.current.projects.find(
+        (p) => p.id === subInput.projectId
+      );
+      const regionMeta = getRegionProfileMeta(projectObj?.regionProfile);
+      const projSlug =
+        (projectObj?.code ?? "PRJ").replace(/[^A-Z0-9]/gi, "").toUpperCase().slice(0, 6) || "PRJ";
+      const discSlug =
+        (subInput.discipline || "CIV").replace(/[^A-Z]/gi, "").toUpperCase().slice(0, 3) || "CIV";
+      const count =
+        suiteRef.current.submittals.filter((s) => s.projectId === subInput.projectId).length + 1;
+      const autoNo =
+        subInput.submittalNumber?.trim() ||
+        `${projSlug}-${discSlug}-${regionMeta.marTerm === "MAR" ? "MAR" : "SUB"}-${String(count).padStart(4, "0")}`;
+
+      const record: SubmittalMarRecord = {
+        ...subInput,
+        id: newUuid(),
+        submittalNumber: autoNo,
+        createdAt: new Date().toISOString(),
+      };
+      setSuite((prev) => ({ ...prev, submittals: [record, ...prev.submittals] }));
+      if (isSupabaseConfigured()) {
+        void upsertSuiteRow("project_submittals", {
+          id: record.id,
+          project_id: record.projectId,
+          contractor_org_id: record.contractorOrgId ?? null,
+          wbs_node_id: record.wbsNodeId ?? null,
+          wbs_path: record.wbsPath ?? null,
+          classification_node_id: record.classificationNodeId ?? null,
+          submittal_number: record.submittalNumber,
+          revision: record.revision,
+          category: record.category,
+          discipline: record.discipline,
+          title: record.title,
+          manufacturer_name: record.manufacturerName ?? null,
+          country_of_origin: record.countryOfOrigin ?? null,
+          certificate_type: record.certificateType ?? null,
+          certificate_number: record.certificateNumber ?? null,
+          certificate_expiry: record.certificateExpiry ?? null,
+          status: record.status,
+          review_due_date: record.reviewDueDate ?? null,
+          attachments: record.attachments,
+          created_by: record.createdBy,
+          extra_data: record.extraData,
+        });
+      }
+      return { ok: true, record };
+    },
+    [setSuite]
+  );
+
+  const reviewSubmittalMar: SuiteModulesContextValue["reviewSubmittalMar"] = useCallback(
+    (id, status, remarks) => {
+      const curUser = authRef.current.people.find(
+        (p) => p.id === authRef.current.currentUserId
+      );
+      const reviewer = curUser ? `${curUser.firstName} ${curUser.lastName}` : "PMC";
+      const today = new Date().toISOString().slice(0, 10);
+      let target: SubmittalMarRecord | undefined;
+      setSuite((prev) => ({
+        ...prev,
+        submittals: prev.submittals.map((s) => {
+          if (s.id !== id) return s;
+          target = {
+            ...s,
+            status,
+            reviewedBy: reviewer,
+            reviewedAt: today,
+            reviewRemarks: remarks ?? s.reviewRemarks,
+          };
+          return target;
+        }),
+      }));
+      if (target && isSupabaseConfigured()) {
+        void upsertSuiteRow("project_submittals", {
+          id: target.id,
+          project_id: target.projectId,
+          submittal_number: target.submittalNumber,
+          revision: target.revision,
+          category: target.category,
+          discipline: target.discipline,
+          title: target.title,
+          status,
+          reviewed_by: reviewer,
+          reviewed_at: today,
+          review_remarks: remarks ?? null,
+        });
+      }
+    },
+    [setSuite]
+  );
+
+  const addPermitNoc: SuiteModulesContextValue["addPermitNoc"] = useCallback(
+    (permitInput) => {
+      const rec: PermitNocRecord = {
+        ...permitInput,
+        id: newUuid(),
+        createdAt: new Date().toISOString(),
+      };
+      setSuite((prev) => ({ ...prev, permitsNoc: [rec, ...prev.permitsNoc] }));
+      if (isSupabaseConfigured()) {
+        void upsertSuiteRow("project_permits_noc", {
+          id: rec.id,
+          project_id: rec.projectId,
+          contractor_org_id: rec.contractorOrgId ?? null,
+          wbs_node_id: rec.wbsNodeId ?? null,
+          wbs_path: rec.wbsPath ?? null,
+          permit_code: rec.permitCode,
+          authority_name: rec.authorityName,
+          permit_title: rec.permitTitle,
+          application_ref: rec.applicationRef ?? null,
+          submitted_date: rec.submittedDate ?? null,
+          target_approval_date: rec.targetApprovalDate ?? null,
+          approved_date: rec.approvedDate ?? null,
+          expiry_date: rec.expiryDate ?? null,
+          is_critical_path: rec.isCriticalPath,
+          status: rec.status,
+          remarks: rec.remarks ?? null,
+          attachments: rec.attachments,
+          extra_data: rec.extraData,
+        });
+      }
+      return rec;
+    },
+    [setSuite]
+  );
+
+  const updatePermitNocStatus: SuiteModulesContextValue["updatePermitNocStatus"] =
+    useCallback(
+      (id, status, approvedDate) => {
+        const today = new Date().toISOString().slice(0, 10);
+        let target: PermitNocRecord | undefined;
+        setSuite((prev) => ({
+          ...prev,
+          permitsNoc: prev.permitsNoc.map((p) => {
+            if (p.id !== id) return p;
+            target = {
+              ...p,
+              status,
+              approvedDate:
+                status === "Approved" ? approvedDate ?? today : p.approvedDate,
+            };
+            return target;
+          }),
+        }));
+        if (target && isSupabaseConfigured()) {
+          void upsertSuiteRow("project_permits_noc", {
+            id: target.id,
+            project_id: target.projectId,
+            permit_code: target.permitCode,
+            authority_name: target.authorityName,
+            permit_title: target.permitTitle,
+            status,
+            approved_date: target.approvedDate ?? null,
+          });
+        }
+      },
+      [setSuite]
+    );
+
+  const addByolDocument: SuiteModulesContextValue["addByolDocument"] = useCallback(
+    async ({ file, storagePath, ...rest }) => {
+      let resolvedPath =
+        storagePath ?? `${rest.organizationId}/${Date.now()}-${rest.standardCode.replace(/\s+/g, "_")}.pdf`;
+      let dataUrl: string | undefined = rest.dataUrl;
+      if (file) {
+        if (isSupabaseConfigured()) {
+          const uploaded = await uploadByolPdfToStorage(rest.organizationId, file);
+          if (uploaded) {
+            resolvedPath = uploaded.storagePath;
+            dataUrl = uploaded.signedUrl;
+          }
+        } else {
+          dataUrl = await new Promise<string | undefined>((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : undefined);
+            reader.onerror = () => resolve(undefined);
+            reader.readAsDataURL(file);
+          });
+        }
+      }
+      const rec: OrgByolDocument = {
+        ...rest,
+        id: newUuid(),
+        storagePath: resolvedPath,
+        fileName: rest.fileName ?? file?.name,
+        dataUrl,
+        createdAt: new Date().toISOString(),
+      };
+      setSuite((prev) => ({ ...prev, byolDocuments: [rec, ...prev.byolDocuments] }));
+      if (isSupabaseConfigured()) {
+        void upsertSuiteRow("org_byol_documents", {
+          id: rec.id,
+          organization_id: rec.organizationId,
+          publisher: rec.publisher,
+          standard_code: rec.standardCode,
+          edition_year: rec.editionYear,
+          license_reference: rec.licenseReference,
+          licensed_seats: rec.licensedSeats,
+          storage_path: rec.storagePath,
+          file_name: rec.fileName ?? null,
+          uploaded_by: rec.uploadedBy ?? null,
+        });
+      }
+      return rec;
+    },
+    [setSuite]
+  );
+
+  const addByolClauseAnchor: SuiteModulesContextValue["addByolClauseAnchor"] =
+    useCallback(
+      (anchorInput) => {
+        const rec: ByolClauseAnchor = { ...anchorInput, id: newUuid() };
+        setSuite((prev) => ({
+          ...prev,
+          byolClauseAnchors: [rec, ...prev.byolClauseAnchors],
+        }));
+        if (isSupabaseConfigured()) {
+          void upsertSuiteRow("byol_clause_anchors", {
+            id: rec.id,
+            byol_document_id: rec.byolDocumentId,
+            clause_id: rec.clauseId,
+            page_number: rec.pageNumber,
+            section_label: rec.sectionLabel ?? null,
+          });
+        }
+        return rec;
+      },
+      [setSuite]
+    );
+
+  const registerRfiModuleLink: SuiteModulesContextValue["registerRfiModuleLink"] =
+    useCallback(
+      (linkInput) => {
+        const rec: RfiModuleLink = {
+          ...linkInput,
+          id: newUuid(),
+          createdAt: new Date().toISOString(),
+        };
+        setSuite((prev) => ({
+          ...prev,
+          rfiModuleLinks: [rec, ...prev.rfiModuleLinks],
+        }));
+        if (isSupabaseConfigured()) {
+          void upsertSuiteRow("rfi_module_links", {
+            id: rec.id,
+            project_id: rec.projectId,
+            contractor_org_id: rec.contractorOrgId ?? null,
+            rfi_id: rec.rfiId,
+            rfi_revision_no: rec.rfiRevisionNo,
+            rfi_number: rec.rfiNumber,
+            wbs_node_id: rec.wbsNodeId ?? null,
+            discipline: rec.discipline,
+            target_module: rec.targetModule,
+            target_record_id: rec.targetRecordId,
+            target_record_ref: rec.targetRecordRef,
+            link_reason: rec.linkReason,
+            created_by: rec.createdBy,
+          });
+        }
+        return rec;
+      },
+      [setSuite]
+    );
+
+  const raiseLinkedNcrFromRfi: SuiteModulesContextValue["raiseLinkedNcrFromRfi"] =
+    useCallback(
+      ({
+        rfiId,
+        testType = "Workmanship / Field Inspection Failure",
+        applicableStandard = "Project ITP / Code Clause",
+        resultValue,
+        acceptanceCriteria,
+        ncrRootCause,
+        ncrCorrectiveAction,
+      }) => {
+        const rfi = rfiRef.current.rfis.find((r) => r.id === rfiId);
+        const curUser = authRef.current.people.find(
+          (p) => p.id === authRef.current.currentUserId
+        );
+        if (!rfi || !curUser) return null;
+        const curRev =
+          rfi.revisions.find((r) => r.revisionNo === rfi.currentRevision) ??
+          rfi.revisions[0];
+        if (!curRev) return null;
+
+        const ncrNo = `NCR-${String(suiteRef.current.qualityChecks.length + 10).padStart(3, "0")}`;
+        const qc = addQualityCheck({
+          projectId: rfi.projectId,
+          contractorOrgId: rfi.contractorOrgId,
+          testId: `QC-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${String(
+            suiteRef.current.qualityChecks.length + 1
+          ).padStart(3, "0")}`,
+          checkDate: new Date().toISOString().slice(0, 10),
+          activityOrMaterial: `${rfi.rfiNumber} · ${curRev.activityName}`,
+          locationText: curRev.subLocation || curRev.tower,
+          wbsPath: curRev.wbsPath,
+          testType,
+          applicableStandard,
+          sampleId: rfi.rfiNumber,
+          labType: "Field Inspection",
+          resultValue,
+          acceptanceCriteria,
+          resultStatus: "Fail",
+          itpStage: curRev.pointType === "Hold" ? "Hold point" : "Witness point",
+          ncrNo,
+          ncrRootCause,
+          ncrCorrectiveAction,
+          verifiedBy: `${curUser.firstName} ${curUser.lastName}`,
+          extraData: {
+            linkedRfiNumber: rfi.rfiNumber,
+            linkedRfiId: rfi.id,
+            wbsNodeId: curRev.wbsNodeId ?? "",
+          },
+        });
+
+        registerRfiModuleLink({
+          projectId: rfi.projectId,
+          contractorOrgId: rfi.contractorOrgId,
+          rfiId: rfi.id,
+          rfiRevisionNo: curRev.revisionNo,
+          rfiNumber: rfi.rfiNumber,
+          wbsNodeId: curRev.wbsNodeId,
+          discipline: curRev.discipline,
+          targetModule: "quality_check",
+          targetRecordId: qc.id,
+          targetRecordRef: ncrNo,
+          linkReason: `NCR raised from ${rfi.status} inspection (${rfi.rfiNumber})`,
+          createdBy: `${curUser.firstName} ${curUser.lastName}`,
+        });
+
+        return qc;
+      },
+      [addQualityCheck, registerRfiModuleLink]
+    );
+
+  // --- V4 Actions: CDE State, Stage Gates, Mail, Change Events, FIDIC Notice, LPS, Modules 17 & 18 ---
+  const promoteCdeState: SuiteModulesContextValue["promoteCdeState"] = useCallback(
+    (entityType, id, cdeState, suitabilityCode) => {
+      const defaultSuit: SuitabilityCode =
+        cdeState === "Published"
+          ? "A1"
+          : cdeState === "Shared"
+            ? "S2"
+            : cdeState === "Archived"
+              ? "A4"
+              : "S0";
+      const nextSuit = suitabilityCode ?? defaultSuit;
+
+      if (entityType === "document") {
+        let updatedDoc: ProjectDocumentRecord | undefined;
+        setSuite((prev) => ({
+          ...prev,
+          projectDocuments: prev.projectDocuments.map((d) => {
+            if (d.id !== id) return d;
+            updatedDoc = {
+              ...d,
+              cdeState,
+              suitabilityCode: nextSuit,
+              status:
+                cdeState === "Published"
+                  ? d.status === "As-built"
+                    ? "As-built"
+                    : "Approved for construction"
+                  : cdeState === "Archived"
+                    ? "Superseded"
+                    : d.status,
+            };
+            return updatedDoc;
+          }),
+        }));
+        if (updatedDoc && isSupabaseConfigured()) {
+          void upsertSuiteRow("project_documents", {
+            id: updatedDoc.id,
+            project_id: updatedDoc.projectId,
+            doc_no: updatedDoc.docNo,
+            title: updatedDoc.title,
+            category: updatedDoc.category,
+            cde_state: cdeState,
+            suitability_code: nextSuit,
+            status: updatedDoc.status,
+          });
+        }
+      } else if (entityType === "submittal") {
+        let updatedSub: SubmittalMarRecord | undefined;
+        setSuite((prev) => ({
+          ...prev,
+          submittals: prev.submittals.map((s) => {
+            if (s.id !== id) return s;
+            updatedSub = { ...s, cdeState, suitabilityCode: nextSuit };
+            return updatedSub;
+          }),
+        }));
+        if (updatedSub && isSupabaseConfigured()) {
+          void upsertSuiteRow("project_submittals", {
+            id: updatedSub.id,
+            project_id: updatedSub.projectId,
+            submittal_number: updatedSub.submittalNumber,
+            revision: updatedSub.revision,
+            category: updatedSub.category,
+            discipline: updatedSub.discipline,
+            title: updatedSub.title,
+            cde_state: cdeState,
+            suitability_code: nextSuit,
+          });
+        }
+      } else if (entityType === "rfi") {
+        let updatedRfi: RfiRecord | undefined;
+        setRfiSlice((prev) => ({
+          ...prev,
+          rfis: prev.rfis.map((r) => {
+            if (r.id !== id) return r;
+            updatedRfi = {
+              ...r,
+              updatedAt: new Date().toISOString(),
+              revisions: r.revisions.map((rev) =>
+                rev.revisionNo === r.currentRevision
+                  ? { ...rev, cdeState, suitabilityCode: nextSuit }
+                  : rev
+              ),
+            };
+            return updatedRfi;
+          }),
+        }));
+        if (updatedRfi && isSupabaseConfigured()) {
+          void syncRfiRecordToSupabase(updatedRfi);
+        }
+      }
+    },
+    [setSuite, setRfiSlice]
+  );
+
+  const addStageGate: SuiteModulesContextValue["addStageGate"] = useCallback(
+    (gateInput) => {
+      const rec: ProjectStageGateRecord = { ...gateInput, id: newUuid() };
+      setSuite((prev) => ({ ...prev, stageGates: [...prev.stageGates, rec] }));
+      if (isSupabaseConfigured()) {
+        void upsertSuiteRow("project_stage_gates", {
+          id: rec.id,
+          project_id: rec.projectId,
+          contractor_org_id: rec.contractorOrgId ?? null,
+          stage_no: rec.stageNo,
+          stage_name: rec.stageName,
+          gate_status: rec.gateStatus,
+          lead_reviewer: rec.leadReviewer ?? null,
+          signed_off_by: rec.signedOffBy ?? null,
+          signed_off_at: rec.signedOffAt ?? null,
+          deliverables_summary: rec.deliverablesSummary,
+          risk_notes: rec.riskNotes ?? null,
+          extra_data: rec.extraData,
+        });
+      }
+      return rec;
+    },
+    [setSuite]
+  );
+
+  const updateStageGateStatus: SuiteModulesContextValue["updateStageGateStatus"] =
+    useCallback(
+      (id, gateStatus, notes) => {
+        const curUser = authRef.current.people.find(
+          (p) => p.id === authRef.current.currentUserId
+        );
+        const actor = curUser ? `${curUser.firstName} ${curUser.lastName}` : "PMC";
+        const today = new Date().toISOString().slice(0, 10);
+        let target: ProjectStageGateRecord | undefined;
+        setSuite((prev) => ({
+          ...prev,
+          stageGates: prev.stageGates.map((g) => {
+            if (g.id !== id) return g;
+            target = {
+              ...g,
+              gateStatus,
+              signedOffBy: gateStatus === "Approved" || gateStatus === "Conditional" ? actor : g.signedOffBy,
+              signedOffAt: gateStatus === "Approved" || gateStatus === "Conditional" ? today : g.signedOffAt,
+              riskNotes: notes ?? g.riskNotes,
+            };
+            return target;
+          }),
+        }));
+        if (target && isSupabaseConfigured()) {
+          void upsertSuiteRow("project_stage_gates", {
+            id: target.id,
+            project_id: target.projectId,
+            stage_no: target.stageNo,
+            stage_name: target.stageName,
+            gate_status: gateStatus,
+            signed_off_by: target.signedOffBy ?? null,
+            signed_off_at: target.signedOffAt ?? null,
+            risk_notes: target.riskNotes ?? null,
+          });
+        }
+      },
+      [setSuite]
+    );
+
+  const addProjectMail: SuiteModulesContextValue["addProjectMail"] = useCallback(
+    (mailInput) => {
+      const rec: ProjectMailRecord = { ...mailInput, id: newUuid() };
+      setSuite((prev) => ({ ...prev, projectMail: [rec, ...prev.projectMail] }));
+      if (isSupabaseConfigured()) {
+        void upsertSuiteRow("project_mail", {
+          id: rec.id,
+          project_id: rec.projectId,
+          contractor_org_id: rec.contractorOrgId ?? null,
+          mail_no: rec.mailNo,
+          mail_type: rec.mailType,
+          subject: rec.subject,
+          sender_org: rec.senderOrg,
+          recipient_org: rec.recipientOrg,
+          sent_date: rec.sentDate,
+          response_due_date: rec.responseDueDate ?? null,
+          responded_at: rec.respondedAt ?? null,
+          status: rec.status,
+          linked_wbs_path: rec.linkedWbsPath ?? null,
+          body_summary: rec.bodySummary,
+          response_summary: rec.responseSummary ?? null,
+          cde_state: rec.cdeState ?? "Shared",
+          extra_data: rec.extraData,
+        });
+      }
+      return rec;
+    },
+    [setSuite]
+  );
+
+  const respondProjectMail: SuiteModulesContextValue["respondProjectMail"] =
+    useCallback(
+      (id, responseSummary, status = "Responded") => {
+        const today = new Date().toISOString().slice(0, 10);
+        let target: ProjectMailRecord | undefined;
+        setSuite((prev) => ({
+          ...prev,
+          projectMail: prev.projectMail.map((m) => {
+            if (m.id !== id) return m;
+            target = {
+              ...m,
+              responseSummary,
+              respondedAt: today,
+              status,
+              cdeState: status === "Closed" ? "Published" : m.cdeState,
+            };
+            return target;
+          }),
+        }));
+        if (target && isSupabaseConfigured()) {
+          void upsertSuiteRow("project_mail", {
+            id: target.id,
+            project_id: target.projectId,
+            mail_no: target.mailNo,
+            subject: target.subject,
+            sent_date: target.sentDate,
+            response_summary: responseSummary,
+            responded_at: today,
+            status,
+            cde_state: target.cdeState ?? "Shared",
+          });
+        }
+      },
+      [setSuite]
+    );
+
+  const addChangeEvent: SuiteModulesContextValue["addChangeEvent"] = useCallback(
+    (evInput) => {
+      const rec: ChangeEventRecord = { ...evInput, id: newUuid() };
+      setSuite((prev) => ({ ...prev, changeEvents: [rec, ...prev.changeEvents] }));
+      if (isSupabaseConfigured()) {
+        void upsertSuiteRow("change_events", {
+          id: rec.id,
+          project_id: rec.projectId,
+          contractor_org_id: rec.contractorOrgId ?? null,
+          change_no: rec.changeNo,
+          event_type: rec.eventType,
+          title: rec.title,
+          wbs_path: rec.wbsPath ?? null,
+          linked_rfi_id: rec.linkedRfiId ?? null,
+          linked_hindrance_id: rec.linkedHindranceId ?? null,
+          boq_item_id: rec.boqItemId ?? null,
+          boq_item_ref: rec.boqItemRef ?? null,
+          qty_delta: rec.qtyDelta,
+          unit: rec.unit,
+          rate: rec.rate,
+          cost_delta: rec.costDelta,
+          time_impact_days: rec.timeImpactDays,
+          status: rec.status,
+          raised_by: rec.raisedBy,
+          raised_date: rec.raisedDate,
+          executed_date: rec.executedDate ?? null,
+          justification: rec.justification,
+          cde_state: rec.cdeState ?? "WIP",
+          extra_data: rec.extraData,
+        });
+      }
+      return rec;
+    },
+    [setSuite]
+  );
+
+  const advanceChangeEventStatus: SuiteModulesContextValue["advanceChangeEventStatus"] =
+    useCallback(
+      (id, status, createVariationBoqIfUnlinked = true) => {
+        const today = new Date().toISOString().slice(0, 10);
+        const existing = suiteRef.current.changeEvents.find((c) => c.id === id);
+        if (!existing) return;
+
+        const isNewlyExecuted = status === "Executed" && existing.status !== "Executed";
+        let updatedBoq: ContractBoqItem | undefined;
+        let createdVariationBoq: ContractBoqItem | undefined;
+
+        if (isNewlyExecuted) {
+          if (existing.boqItemId) {
+            setSuite((prev) => ({
+              ...prev,
+              contractsBoq: prev.contractsBoq.map((b) => {
+                if (b.id !== existing.boqItemId) return b;
+                const nextRevQty = (b.revisedQty ?? b.contractQty) + (existing.qtyDelta || 0);
+                updatedBoq = {
+                  ...b,
+                  revisedQty: nextRevQty,
+                  variationOrderNo: existing.changeNo,
+                };
+                return updatedBoq;
+              }),
+            }));
+          } else if (createVariationBoqIfUnlinked) {
+            const firstBoq = suiteRef.current.contractsBoq.find(
+              (b) => b.projectId === existing.projectId
+            );
+            const qty = existing.qtyDelta > 0 ? existing.qtyDelta : 1;
+            const rate = existing.rate > 0 ? existing.rate : existing.costDelta / qty;
+            createdVariationBoq = addContractBoqItem({
+              projectId: existing.projectId,
+              contractorOrgId: existing.contractorOrgId ?? firstBoq?.contractorOrgId,
+              contractNo: firstBoq?.contractNo ?? "C-VAR",
+              contractTitle: firstBoq?.contractTitle ?? "Executed Variation Order",
+              employerName: firstBoq?.employerName ?? "Employer",
+              pmcName: firstBoq?.pmcName ?? "PMC",
+              contractorName: firstBoq?.contractorName ?? "Contractor",
+              contractType: firstBoq?.contractType ?? "Variation",
+              contractValue: firstBoq?.contractValue ?? existing.costDelta,
+              boqItemNo: `VO-${existing.changeNo}`,
+              description: `${existing.title} (${existing.eventType})`,
+              unit: existing.unit || "LS",
+              contractQty: qty,
+              rate,
+              revisedQty: qty,
+              variationOrderNo: existing.changeNo,
+              extraItemSummary: existing.justification,
+              extraData: {},
+            });
+          }
+        }
+
+        let targetEvent: ChangeEventRecord | undefined;
+        setSuite((prev) => ({
+          ...prev,
+          changeEvents: prev.changeEvents.map((c) => {
+            if (c.id !== id) return c;
+            targetEvent = {
+              ...c,
+              status,
+              executedDate: status === "Executed" ? today : c.executedDate,
+              cdeState: status === "Executed" ? "Published" : c.cdeState,
+              boqItemId: createdVariationBoq?.id ?? c.boqItemId,
+              boqItemRef: createdVariationBoq?.boqItemNo ?? c.boqItemRef,
+            };
+            return targetEvent;
+          }),
+        }));
+
+        if (isSupabaseConfigured()) {
+          if (targetEvent) {
+            void upsertSuiteRow("change_events", {
+              id: targetEvent.id,
+              project_id: targetEvent.projectId,
+              change_no: targetEvent.changeNo,
+              event_type: targetEvent.eventType,
+              title: targetEvent.title,
+              status,
+              executed_date: targetEvent.executedDate ?? null,
+              cde_state: targetEvent.cdeState ?? "WIP",
+              boq_item_id: targetEvent.boqItemId ?? null,
+              boq_item_ref: targetEvent.boqItemRef ?? null,
+            });
+          }
+          if (updatedBoq) {
+            void upsertSuiteRow("contracts_boq_items", {
+              id: updatedBoq.id,
+              project_id: updatedBoq.projectId,
+              contract_no: updatedBoq.contractNo,
+              boq_item_no: updatedBoq.boqItemNo,
+              description: updatedBoq.description,
+              revised_qty: updatedBoq.revisedQty ?? null,
+              variation_order_no: updatedBoq.variationOrderNo ?? null,
+            });
+          }
+        }
+      },
+      [addContractBoqItem, setSuite]
+    );
+
+  const markHindranceFidicNotice: SuiteModulesContextValue["markHindranceFidicNotice"] =
+    useCallback(
+      (id, noticeRef) => {
+        let target: HindranceRecord | undefined;
+        setSuite((prev) => ({
+          ...prev,
+          hindrances: prev.hindrances.map((h) => {
+            if (h.id !== id) return h;
+            target = {
+              ...h,
+              fidicNoticeSubmitted: true,
+              fidicNoticeRef: noticeRef,
+              linkedLetterRef: h.linkedLetterRef || noticeRef,
+            };
+            return target;
+          }),
+        }));
+        if (target && isSupabaseConfigured()) {
+          void upsertSuiteRow("hindrances", {
+            id: target.id,
+            project_id: target.projectId,
+            hindrance_no: target.hindranceNo,
+            category: target.category,
+            description: target.description,
+            fidic_notice_submitted: true,
+            fidic_notice_ref: noticeRef,
+            linked_letter_ref: target.linkedLetterRef ?? null,
+          });
+        }
+      },
+      [setSuite]
+    );
+
+  const updateScheduleLpsStatus: SuiteModulesContextValue["updateScheduleLpsStatus"] =
+    useCallback(
+      (id, lpsStatus, ppcCompleted) => {
+        let target: ScheduleActivityRecord | undefined;
+        setSuite((prev) => ({
+          ...prev,
+          scheduleActivities: prev.scheduleActivities.map((a) => {
+            if (a.id !== id) return a;
+            target = {
+              ...a,
+              lpsStatus,
+              ppcCompleted:
+                ppcCompleted !== undefined
+                  ? ppcCompleted
+                  : lpsStatus === "Completed"
+                    ? true
+                    : a.ppcCompleted,
+            };
+            return target;
+          }),
+        }));
+        if (target && isSupabaseConfigured()) {
+          void upsertSuiteRow("schedule_activities", {
+            id: target.id,
+            project_id: target.projectId,
+            activity_id: target.activityId,
+            activity_name: target.activityName,
+            planned_start: target.plannedStart,
+            planned_finish: target.plannedFinish,
+            lps_status: lpsStatus,
+            ppc_completed: target.ppcCompleted ?? null,
+          });
+        }
+      },
+      [setSuite]
+    );
+
+  const addGatePass: SuiteModulesContextValue["addGatePass"] = useCallback(
+    (gpInput) => {
+      const rec: GatePassRecord = { ...gpInput, id: newUuid() };
+      setSuite((prev) => ({ ...prev, gatePasses: [rec, ...prev.gatePasses] }));
+      if (isSupabaseConfigured()) {
+        void upsertSuiteRow("project_gate_passes", {
+          id: rec.id,
+          project_id: rec.projectId,
+          contractor_org_id: rec.contractorOrgId ?? null,
+          pass_no: rec.passNo,
+          direction: rec.direction,
+          pass_date: rec.passDate,
+          vehicle_no: rec.vehicleNo,
+          driver_name: rec.driverName,
+          vendor_or_party: rec.vendorOrParty,
+          material_summary: rec.materialSummary,
+          qty_description: rec.qtyDescription,
+          wbs_path: rec.wbsPath ?? null,
+          po_or_challan_no: rec.poOrChallanNo ?? null,
+          status: rec.status,
+          requested_by: rec.requestedBy,
+          approved_by: rec.approvedBy ?? null,
+          security_guard_name: rec.securityGuardName ?? null,
+          cleared_at: rec.clearedAt ?? null,
+          photo_data_url: rec.photoDataUrl ?? null,
+          extra_data: rec.extraData,
+        });
+      }
+      return rec;
+    },
+    [setSuite]
+  );
+
+  const advanceGatePassStatus: SuiteModulesContextValue["advanceGatePassStatus"] =
+    useCallback(
+      (id, status) => {
+        const curUser = authRef.current.people.find(
+          (p) => p.id === authRef.current.currentUserId
+        );
+        const actor = curUser ? `${curUser.firstName} ${curUser.lastName}` : "Security";
+        let target: GatePassRecord | undefined;
+        setSuite((prev) => ({
+          ...prev,
+          gatePasses: prev.gatePasses.map((gp) => {
+            if (gp.id !== id) return gp;
+            target = {
+              ...gp,
+              status,
+              approvedBy: status === "PM Approved" ? actor : gp.approvedBy,
+              securityGuardName: status === "Security Cleared" ? actor : gp.securityGuardName,
+              clearedAt: status === "Security Cleared" ? new Date().toISOString() : gp.clearedAt,
+            };
+            return target;
+          }),
+        }));
+        if (target && isSupabaseConfigured()) {
+          void upsertSuiteRow("project_gate_passes", {
+            id: target.id,
+            project_id: target.projectId,
+            pass_no: target.passNo,
+            status,
+            approved_by: target.approvedBy ?? null,
+            security_guard_name: target.securityGuardName ?? null,
+            cleared_at: target.clearedAt ?? null,
+          });
+        }
+      },
+      [setSuite]
+    );
+
+  const addInventoryTxn: SuiteModulesContextValue["addInventoryTxn"] = useCallback(
+    (txnInput) => {
+      const rec: SiteInventoryRecord = { ...txnInput, id: newUuid() };
+      setSuite((prev) => ({
+        ...prev,
+        inventoryLedger: [rec, ...prev.inventoryLedger],
+      }));
+      if (isSupabaseConfigured()) {
+        void upsertSuiteRow("site_inventory_ledger", {
+          id: rec.id,
+          project_id: rec.projectId,
+          contractor_org_id: rec.contractorOrgId ?? null,
+          txn_no: rec.txnNo,
+          txn_type: rec.txnType,
+          txn_date: rec.txnDate,
+          item_code: rec.itemCode,
+          item_name: rec.itemName,
+          unit: rec.unit,
+          quantity: rec.quantity,
+          wbs_path: rec.wbsPath ?? null,
+          party_name: rec.partyName ?? null,
+          equipment_id: rec.equipmentId ?? null,
+          calibration_due_date: rec.calibrationDueDate ?? null,
+          running_hours: rec.runningHours ?? null,
+          recorded_by: rec.recordedBy,
+          remarks: rec.remarks ?? null,
+          extra_data: rec.extraData,
+        });
+      }
+      return rec;
+    },
+    [setSuite]
+  );
+
+  const addProjectAsset: SuiteModulesContextValue["addProjectAsset"] = useCallback(
+    (assetInput) => {
+      const rec: ProjectAssetRecord = { ...assetInput, id: newUuid() };
+      setSuite((prev) => ({ ...prev, projectAssets: [rec, ...prev.projectAssets] }));
+      if (isSupabaseConfigured()) {
+        void upsertSuiteRow("project_assets", {
+          id: rec.id,
+          project_id: rec.projectId,
+          contractor_org_id: rec.contractorOrgId ?? null,
+          asset_tag: rec.assetTag,
+          asset_name: rec.assetName,
+          discipline: rec.discipline,
+          wbs_path: rec.wbsPath ?? null,
+          location_text: rec.locationText,
+          manufacturer: rec.manufacturer ?? null,
+          serial_no: rec.serialNo ?? null,
+          cx_stage: rec.cxStage,
+          witness_by: rec.witnessBy ?? null,
+          commissioned_date: rec.commissionedDate ?? null,
+          om_manual_ref: rec.omManualRef ?? null,
+          extra_data: rec.extraData,
+        });
+      }
+      return rec;
+    },
+    [setSuite]
+  );
+
+  const updateAssetCxStatus: SuiteModulesContextValue["updateAssetCxStatus"] =
+    useCallback(
+      (id, cxStage) => {
+        const curUser = authRef.current.people.find(
+          (p) => p.id === authRef.current.currentUserId
+        );
+        const actor = curUser ? `${curUser.firstName} ${curUser.lastName}` : "Cx Lead";
+        const today = new Date().toISOString().slice(0, 10);
+        let target: ProjectAssetRecord | undefined;
+        setSuite((prev) => ({
+          ...prev,
+          projectAssets: prev.projectAssets.map((a) => {
+            if (a.id !== id) return a;
+            target = {
+              ...a,
+              cxStage,
+              witnessBy: cxStage === "FPT Witnessed" || cxStage === "Commissioned" ? actor : a.witnessBy,
+              commissionedDate: cxStage === "Commissioned" ? today : a.commissionedDate,
+            };
+            return target;
+          }),
+        }));
+        if (target && isSupabaseConfigured()) {
+          void upsertSuiteRow("project_assets", {
+            id: target.id,
+            project_id: target.projectId,
+            asset_tag: target.assetTag,
+            asset_name: target.assetName,
+            cx_stage: cxStage,
+            witness_by: target.witnessBy ?? null,
+            commissioned_date: target.commissionedDate ?? null,
+          });
+        }
+      },
+      [setSuite]
+    );
+
+  const addPunchListItem: SuiteModulesContextValue["addPunchListItem"] =
+    useCallback(
+      (snagInput) => {
+        const rec: PunchListItemRecord = { ...snagInput, id: newUuid() };
+        setSuite((prev) => ({
+          ...prev,
+          punchListItems: [rec, ...prev.punchListItems],
+        }));
+        if (isSupabaseConfigured()) {
+          void upsertSuiteRow("punch_list_items", {
+            id: rec.id,
+            project_id: rec.projectId,
+            contractor_org_id: rec.contractorOrgId ?? null,
+            snag_no: rec.snagNo,
+            title: rec.title,
+            discipline: rec.discipline,
+            severity: rec.severity,
+            wbs_path: rec.wbsPath ?? null,
+            location_text: rec.locationText,
+            assigned_trade: rec.assignedTrade,
+            due_date: rec.dueDate ?? null,
+            status: rec.status,
+            raised_by: rec.raisedBy,
+            rectified_by: rec.rectifiedBy ?? null,
+            verified_by: rec.verifiedBy ?? null,
+            pin_coords: rec.pinCoords ?? null,
+            before_photo_url: rec.beforePhotoUrl ?? null,
+            after_photo_url: rec.afterPhotoUrl ?? null,
+            remarks: rec.remarks ?? null,
+            extra_data: rec.extraData,
+          });
+        }
+        return rec;
+      },
+      [setSuite]
+    );
+
+  const advancePunchStatus: SuiteModulesContextValue["advancePunchStatus"] =
+    useCallback(
+      (id, status, afterPhotoUrl) => {
+        const curUser = authRef.current.people.find(
+          (p) => p.id === authRef.current.currentUserId
+        );
+        const actor = curUser ? `${curUser.firstName} ${curUser.lastName}` : "QC";
+        let target: PunchListItemRecord | undefined;
+        setSuite((prev) => ({
+          ...prev,
+          punchListItems: prev.punchListItems.map((p) => {
+            if (p.id !== id) return p;
+            target = {
+              ...p,
+              status,
+              rectifiedBy: status === "Rectified" ? actor : p.rectifiedBy,
+              verifiedBy: status === "QC Verified" || status === "Closed" ? actor : p.verifiedBy,
+              afterPhotoUrl: afterPhotoUrl ?? p.afterPhotoUrl,
+            };
+            return target;
+          }),
+        }));
+        if (target && isSupabaseConfigured()) {
+          void upsertSuiteRow("punch_list_items", {
+            id: target.id,
+            project_id: target.projectId,
+            snag_no: target.snagNo,
+            title: target.title,
+            status,
+            rectified_by: target.rectifiedBy ?? null,
+            verified_by: target.verifiedBy ?? null,
+            after_photo_url: target.afterPhotoUrl ?? null,
+          });
+        }
+      },
+      [setSuite]
+    );
+
+  const upsertHandoverRecord: SuiteModulesContextValue["upsertHandoverRecord"] =
+    useCallback(
+      (recInput) => {
+        const rec: ProjectHandoverRecord = {
+          ...recInput,
+          id: recInput.id ?? newUuid(),
+        };
+        setSuite((prev) => {
+          const exists = prev.handoverRecords.some((h) => h.id === rec.id);
+          return {
+            ...prev,
+            handoverRecords: exists
+              ? prev.handoverRecords.map((h) => (h.id === rec.id ? rec : h))
+              : [rec, ...prev.handoverRecords],
+          };
+        });
+        if (isSupabaseConfigured()) {
+          void upsertSuiteRow("project_handover_records", {
+            id: rec.id,
+            project_id: rec.projectId,
+            contractor_org_id: rec.contractorOrgId ?? null,
+            certificate_no: rec.certificateNo,
+            certificate_type: rec.certificateType,
+            scope_area: rec.scopeArea,
+            issued_date: rec.issuedDate ?? null,
+            dnp_start_date: rec.dnpStartDate ?? null,
+            dnp_end_date: rec.dnpEndDate ?? null,
+            om_manuals_complete: rec.omManualsComplete,
+            as_builts_complete: rec.asBuiltsComplete,
+            spares_handed_over: rec.sparesHandedOver,
+            training_completed: rec.trainingCompleted,
+            final_account_settled: rec.finalAccountSettled,
+            status: rec.status,
+            signed_by: rec.signedBy ?? null,
+            remarks: rec.remarks ?? null,
+            extra_data: rec.extraData,
+          });
+        }
+        return rec;
+      },
+      [setSuite]
+    );
+
+  const updateRfiPinCoords: SuiteModulesContextValue["updateRfiPinCoords"] =
+    useCallback(
+      (rfiId, pinCoords) => {
+        let updatedRfi: RfiRecord | undefined;
+        setRfiSlice((prev) => ({
+          ...prev,
+          rfis: prev.rfis.map((r) => {
+            if (r.id !== rfiId) return r;
+            updatedRfi = {
+              ...r,
+              updatedAt: new Date().toISOString(),
+              revisions: r.revisions.map((rev) =>
+                rev.revisionNo === r.currentRevision ? { ...rev, pinCoords } : rev
+              ),
+            };
+            return updatedRfi;
+          }),
+        }));
+        if (updatedRfi && isSupabaseConfigured()) {
+          void syncRfiRecordToSupabase(updatedRfi);
+        }
+      },
+      [setRfiSlice]
+    );
+
   // Memoized Context Values (isolates renders per slice!)
   const authValue = useMemo<AuthContextValue>(
     () => ({
@@ -2863,6 +4620,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateProjectWbsMode,
       updateProjectEnabledModules,
       updateProjectSla,
+      updateProjectRegionalConfig,
       addTemplate,
       addDelegation,
       seedProjectWbsFromCatalog,
@@ -2883,6 +4641,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateProjectWbsMode,
       updateProjectEnabledModules,
       updateProjectSla,
+      updateProjectRegionalConfig,
       addTemplate,
       addDelegation,
       seedProjectWbsFromCatalog,
@@ -2898,6 +4657,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       recordDecision,
       withdrawRfi,
       revokeRfi,
+      recordAuthorityClearance,
       loadRfiAttachments,
     }),
     [
@@ -2908,6 +4668,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       recordDecision,
       withdrawRfi,
       revokeRfi,
+      recordAuthorityClearance,
       loadRfiAttachments,
     ]
   );
@@ -2936,6 +4697,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateScheduleProgress,
       addMomMeeting,
       toggleMomActionStatus,
+      addClassificationNode,
+      mapWbsToClassification,
+      unmapWbsClassification,
+      addCrosswalkRule,
+      addCodeClause,
+      addSubmittalMar,
+      reviewSubmittalMar,
+      addPermitNoc,
+      updatePermitNocStatus,
+      addByolDocument,
+      addByolClauseAnchor,
+      registerRfiModuleLink,
+      raiseLinkedNcrFromRfi,
+      promoteCdeState,
+      addStageGate,
+      updateStageGateStatus,
+      addProjectMail,
+      respondProjectMail,
+      addChangeEvent,
+      advanceChangeEventStatus,
+      markHindranceFidicNotice,
+      updateScheduleLpsStatus,
+      addGatePass,
+      advanceGatePassStatus,
+      addInventoryTxn,
+      addProjectAsset,
+      updateAssetCxStatus,
+      addPunchListItem,
+      advancePunchStatus,
+      upsertHandoverRecord,
+      updateRfiPinCoords,
     }),
     [
       suite,
@@ -2960,6 +4752,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       updateScheduleProgress,
       addMomMeeting,
       toggleMomActionStatus,
+      addClassificationNode,
+      mapWbsToClassification,
+      unmapWbsClassification,
+      addCrosswalkRule,
+      addCodeClause,
+      addSubmittalMar,
+      reviewSubmittalMar,
+      addPermitNoc,
+      updatePermitNocStatus,
+      addByolDocument,
+      addByolClauseAnchor,
+      registerRfiModuleLink,
+      raiseLinkedNcrFromRfi,
+      promoteCdeState,
+      addStageGate,
+      updateStageGateStatus,
+      addProjectMail,
+      respondProjectMail,
+      addChangeEvent,
+      advanceChangeEventStatus,
+      markHindranceFidicNotice,
+      updateScheduleLpsStatus,
+      addGatePass,
+      advanceGatePassStatus,
+      addInventoryTxn,
+      addProjectAsset,
+      updateAssetCxStatus,
+      addPunchListItem,
+      advancePunchStatus,
+      upsertHandoverRecord,
+      updateRfiPinCoords,
     ]
   );
 

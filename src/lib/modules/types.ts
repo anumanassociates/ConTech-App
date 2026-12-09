@@ -5,7 +5,25 @@ export type ProjectType =
   | "infrastructure"
   | "commercial";
 
-export type ModuleNo = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14;
+export type ModuleNo =
+  | 1
+  | 2
+  | 3
+  | 4
+  | 5
+  | 6
+  | 7
+  | 8
+  | 9
+  | 10
+  | 11
+  | 12
+  | 13
+  | 14
+  | 15
+  | 16
+  | 17
+  | 18;
 
 export type ModuleKey =
   | "rfi"
@@ -21,7 +39,32 @@ export type ModuleKey =
   | "manpower"
   | "schedule"
   | "mom"
-  | "dashboards";
+  | "dashboards"
+  | "submittals"
+  | "permits"
+  | "logistics"
+  | "closeout";
+
+export type CdeState = "WIP" | "Shared" | "Published" | "Archived";
+
+export type SuitabilityCode =
+  | "S0"
+  | "S1"
+  | "S2"
+  | "S3"
+  | "S4"
+  | "A1"
+  | "A2"
+  | "A3"
+  | "A4";
+
+export interface DrawingPinCoords {
+  documentId: string;
+  docNo?: string;
+  pageNo: number;
+  xPct: number;
+  yPct: number;
+}
 
 export type FieldScope = "common" | ProjectType;
 
@@ -126,6 +169,11 @@ export interface ProjectDocumentRecord {
   linkedRfiNumber?: string;
   accessPermission: "PMC only" | "Contractor" | "Client";
   fileName?: string;
+  fileStoragePath?: string;
+  fileMimeType?: string;
+  fileUrl?: string;
+  cdeState?: CdeState;
+  suitabilityCode?: SuitabilityCode;
   extraData: Record<string, string | number | boolean>;
 }
 
@@ -156,6 +204,15 @@ export interface SafetyRecord {
   inductionSummary?: string;
   equipmentFitnessSummary?: string;
   emergencyDrillSummary?: string;
+  safetyCategory?:
+    | "inspection"
+    | "jha_swms"
+    | "ptw_loto"
+    | "incident_nearmiss"
+    | "swppp_esg";
+  lotoTagNo?: string;
+  swpppMetric?: string;
+  pinCoords?: DrawingPinCoords;
   extraData: Record<string, string | number | boolean>;
 }
 
@@ -190,6 +247,8 @@ export interface ContractBoqItem {
   ldClause?: string;
   subcontractorSummary?: string;
   eotSummary?: string;
+  coiExpiryDate?: string;
+  bondExpiryDate?: string;
   extraData: Record<string, string | number | boolean>;
 }
 
@@ -248,6 +307,8 @@ export interface IpcBillRecord {
   utrNumber?: string;
   cumulativeBilledPct: number;
   status: "Draft" | "Submitted" | "Certified" | "Client Approved" | "Paid";
+  lienWaiverStatus?: "Not Required" | "Conditional Received" | "Unconditional Received";
+  retentionReleaseStage?: "Held" | "TOC 50% Released" | "Final DNP Released";
   extraData: Record<string, string | number | boolean>;
 }
 
@@ -330,6 +391,9 @@ export interface HindranceRecord {
   nextFollowupDate?: string;
   status: "Open" | "Partly resolved" | "Resolved";
   linkedLetterRef?: string;
+  fidicNoticeDueAt?: string;
+  fidicNoticeSubmitted?: boolean;
+  fidicNoticeRef?: string;
   extraData: Record<string, string | number | boolean>;
 }
 
@@ -379,6 +443,8 @@ export interface ScheduleActivityRecord {
   resourceLoading?: string;
   revisedVersion?: string;
   workingCalendar?: string;
+  lpsStatus?: "Master" | "Lookahead" | "Constraint Blocked" | "Committed" | "Completed";
+  ppcCompleted?: boolean;
   extraData: Record<string, string | number | boolean>;
 }
 
@@ -444,4 +510,393 @@ export const MODULE_DEFINITIONS: ModuleDefinition[] = [
   { moduleNo: 12, key: "schedule", name: "Schedule of projects", routeSegment: "schedule", group: "Commercial & Schedule", enteredBy: "Contractor", verifiedBy: "PMC", description: "Baseline/revised activities, predecessors, critical path & 3-week look-ahead" },
   { moduleNo: 13, key: "mom", name: "MOM", routeSegment: "mom", group: "Governance & Reporting", enteredBy: "PMC", verifiedBy: "PMC / Contractor", description: "Minutes of meeting, decisions & open action item carry-over" },
   { moduleNo: 14, key: "dashboards", name: "Dashboards", routeSegment: "dashboard", group: "Governance & Reporting", enteredBy: "System (auto)", verifiedBy: "PMC", description: "Live SPI/CPI, S-curve, quality, safety, billing & project-type analytics" },
+  { moduleNo: 15, key: "submittals", name: "Submittals & MAR", routeSegment: "submittals", group: "Quality & Field", enteredBy: "Contractor", verifiedBy: "PMC / Authority", description: "Material approval requests (MAR), shop drawings, mix designs & compliance certs" },
+  { moduleNo: 16, key: "permits", name: "Permits & NOC", routeSegment: "permits", group: "Governance & Reporting", enteredBy: "PMC / Contractor", verifiedBy: "Authority / PMC", description: "Critical-path statutory clearances, Civil Defense / utility NOCs & expiry alerts" },
+  { moduleNo: 17, key: "logistics", name: "Logistics & Gate Pass", routeSegment: "logistics", group: "Daily & Site Logs", enteredBy: "Storekeeper / Contractor", verifiedBy: "PM / Security", description: "Material indents, Inward/Outward Gate Passes, GRN stock ledger & equipment calibration" },
+  { moduleNo: 18, key: "closeout", name: "Commissioning & Handover", routeSegment: "closeout", group: "Governance & Reporting", enteredBy: "QC / Cx Lead", verifiedBy: "PMC / Client", description: "MEP asset Cx (Pre-Func/FPT), 2D pin snag/punch list, TOC (G704), 365d DNP & O&M pack" },
 ];
+
+export type ClassificationStandardKey =
+  | "csi_masterformat"
+  | "uniclass"
+  | "caws_nrm"
+  | "cpwd_is"
+  | "custom";
+
+export interface ClassificationNode {
+  id: string;
+  standard: ClassificationStandardKey;
+  code: string;
+  title: string;
+  parentCode?: string;
+  level: number;
+}
+
+export interface WbsClassificationMap {
+  wbsNodeId: string;
+  classificationNodeId: string;
+  isPrimary: boolean;
+}
+
+export interface JurisdictionalCodeClause {
+  id: string;
+  regionProfile: "usa" | "europe" | "gcc" | "india" | "south_asia";
+  jurisdictionCode: string;
+  codeFamily: string;
+  clauseNumber: string;
+  clauseTitle: string;
+  testingStandard?: string;
+  acceptanceSummary?: string;
+}
+
+export interface ClassificationCrosswalkRule {
+  id: string;
+  classificationNodeId: string;
+  clauseId: string;
+  pointType: "Hold" | "Witness" | "Review";
+  requiresAuthoritySignoff: boolean;
+  requiresMarApproval: boolean;
+  checklistTemplateId?: string;
+}
+
+export type SubmittalCategory =
+  | "MAR"
+  | "Shop Drawing"
+  | "Method Statement"
+  | "Mix Design"
+  | "Pre-Qualification"
+  | "As-Built";
+
+export type SubmittalStatus =
+  | "Draft"
+  | "Submitted"
+  | "Under Review"
+  | "Approved (A)"
+  | "Approved with Comments (B)"
+  | "Revise & Resubmit (C)"
+  | "Rejected (D)";
+
+export interface SubmittalMarRecord {
+  id: string;
+  projectId: string;
+  contractorOrgId?: string;
+  wbsNodeId?: string;
+  wbsPath?: string;
+  classificationNodeId?: string;
+  submittalNumber: string;
+  revision: number;
+  category: SubmittalCategory;
+  discipline: string;
+  title: string;
+  manufacturerName?: string;
+  countryOfOrigin?: string;
+  certificateType?: "Civil Defense" | "BIS/ISI" | "CE/DoP" | "UL/FM" | "Lab Test" | string;
+  certificateNumber?: string;
+  certificateExpiry?: string;
+  status: SubmittalStatus;
+  reviewDueDate?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  reviewRemarks?: string;
+  attachments: Array<{ id: string; name: string; storagePath?: string; uploadedAt: string }>;
+  createdBy: string;
+  createdAt: string;
+  cdeState?: CdeState;
+  suitabilityCode?: SuitabilityCode;
+  extraData: Record<string, string | number | boolean>;
+}
+
+export type PermitStatus =
+  | "Not Started"
+  | "Applied"
+  | "Query Raised"
+  | "Approved"
+  | "Expired";
+
+export interface PermitNocRecord {
+  id: string;
+  projectId: string;
+  contractorOrgId?: string;
+  wbsNodeId?: string;
+  wbsPath?: string;
+  permitCode: string;
+  authorityName: string;
+  permitTitle: string;
+  applicationRef?: string;
+  submittedDate?: string;
+  targetApprovalDate?: string;
+  approvedDate?: string;
+  expiryDate?: string;
+  isCriticalPath: boolean;
+  status: PermitStatus;
+  remarks?: string;
+  attachments: Array<{ id: string; name: string; storagePath?: string; uploadedAt: string }>;
+  createdAt: string;
+  extraData: Record<string, string | number | boolean>;
+}
+
+export interface OrgByolDocument {
+  id: string;
+  organizationId: string;
+  publisher: string;
+  standardCode: string;
+  editionYear: string;
+  licenseReference: string;
+  licensedSeats: number;
+  storagePath: string;
+  fileName?: string;
+  dataUrl?: string;
+  uploadedBy?: string;
+  createdAt: string;
+}
+
+export interface ByolClauseAnchor {
+  id: string;
+  byolDocumentId: string;
+  clauseId: string;
+  pageNumber: number;
+  sectionLabel?: string;
+}
+
+export type SuiteHookTargetModule =
+  | "quality_check"
+  | "dpr"
+  | "hindrance"
+  | "submittals"
+  | "permits"
+  | "change_event"
+  | "schedule"
+  | "logistics"
+  | "closeout";
+
+export interface RfiModuleLink {
+  id: string;
+  projectId: string;
+  contractorOrgId?: string;
+  rfiId: string;
+  rfiRevisionNo: number;
+  rfiNumber: string;
+  wbsNodeId?: string;
+  discipline: string;
+  targetModule: SuiteHookTargetModule;
+  targetRecordId: string;
+  targetRecordRef: string;
+  linkReason: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+export type StageGateStatus = "Not Started" | "In Review" | "Approved" | "Conditional";
+
+export interface ProjectStageGateRecord {
+  id: string;
+  projectId: string;
+  contractorOrgId?: string;
+  stageNo: number;
+  stageName: string;
+  gateStatus: StageGateStatus;
+  leadReviewer?: string;
+  signedOffBy?: string;
+  signedOffAt?: string;
+  deliverablesSummary: string;
+  riskNotes?: string;
+  extraData: Record<string, string | number | boolean>;
+}
+
+export type ProjectMailType =
+  | "Contractual Notice"
+  | "Transmittal"
+  | "Instruction"
+  | "Query"
+  | "General Letter";
+
+export interface ProjectMailRecord {
+  id: string;
+  projectId: string;
+  contractorOrgId?: string;
+  mailNo: string;
+  mailType: ProjectMailType;
+  subject: string;
+  senderOrg: string;
+  recipientOrg: string;
+  sentDate: string;
+  responseDueDate?: string;
+  respondedAt?: string;
+  status: "Open" | "Responded" | "Closed";
+  linkedWbsPath?: string;
+  bodySummary: string;
+  responseSummary?: string;
+  cdeState?: CdeState;
+  extraData: Record<string, string | number | boolean>;
+}
+
+export type ChangeEventType = "PCO" | "ASI" | "CCD" | "FIDIC Variation";
+export type ChangeEventStatus =
+  | "Potential"
+  | "Quoted"
+  | "PMC Recommended"
+  | "Client Approved"
+  | "Executed"
+  | "Rejected";
+
+export interface ChangeEventRecord {
+  id: string;
+  projectId: string;
+  contractorOrgId?: string;
+  changeNo: string;
+  eventType: ChangeEventType;
+  title: string;
+  wbsPath?: string;
+  linkedRfiId?: string;
+  linkedHindranceId?: string;
+  boqItemId?: string;
+  boqItemRef?: string;
+  qtyDelta: number;
+  unit: string;
+  rate: number;
+  costDelta: number;
+  timeImpactDays: number;
+  status: ChangeEventStatus;
+  raisedBy: string;
+  raisedDate: string;
+  executedDate?: string;
+  justification: string;
+  cdeState?: CdeState;
+  extraData: Record<string, string | number | boolean>;
+}
+
+export type GatePassStatus =
+  | "Requested"
+  | "Storekeeper Verified"
+  | "PM Approved"
+  | "Security Cleared"
+  | "Rejected";
+
+export interface GatePassRecord {
+  id: string;
+  projectId: string;
+  contractorOrgId?: string;
+  passNo: string;
+  direction: "Inward" | "Outward" | "Returnable";
+  passDate: string;
+  vehicleNo: string;
+  driverName: string;
+  vendorOrParty: string;
+  materialSummary: string;
+  qtyDescription: string;
+  wbsPath?: string;
+  poOrChallanNo?: string;
+  status: GatePassStatus;
+  requestedBy: string;
+  approvedBy?: string;
+  securityGuardName?: string;
+  clearedAt?: string;
+  photoDataUrl?: string;
+  extraData: Record<string, string | number | boolean>;
+}
+
+export type InventoryTxnType =
+  | "Opening"
+  | "Indent"
+  | "GRN"
+  | "Store Issue"
+  | "Return"
+  | "Plant Calibration";
+
+export interface SiteInventoryRecord {
+  id: string;
+  projectId: string;
+  contractorOrgId?: string;
+  txnNo: string;
+  txnType: InventoryTxnType;
+  txnDate: string;
+  itemCode: string;
+  itemName: string;
+  unit: string;
+  quantity: number;
+  wbsPath?: string;
+  partyName?: string;
+  equipmentId?: string;
+  calibrationDueDate?: string;
+  runningHours?: number;
+  recordedBy: string;
+  remarks?: string;
+  extraData: Record<string, string | number | boolean>;
+}
+
+export type AssetCxStage =
+  | "Installed"
+  | "Pre-Functional"
+  | "FPT Ready"
+  | "FPT Witnessed"
+  | "Commissioned";
+
+export interface ProjectAssetRecord {
+  id: string;
+  projectId: string;
+  contractorOrgId?: string;
+  assetTag: string;
+  assetName: string;
+  discipline: string;
+  wbsPath?: string;
+  locationText: string;
+  manufacturer?: string;
+  serialNo?: string;
+  cxStage: AssetCxStage;
+  witnessBy?: string;
+  commissionedDate?: string;
+  omManualRef?: string;
+  extraData: Record<string, string | number | boolean>;
+}
+
+export type PunchListStatus = "Open" | "Rectified" | "QC Verified" | "Closed";
+
+export interface PunchListItemRecord {
+  id: string;
+  projectId: string;
+  contractorOrgId?: string;
+  snagNo: string;
+  title: string;
+  discipline: string;
+  severity: "Minor" | "Major" | "Critical";
+  wbsPath?: string;
+  locationText: string;
+  assignedTrade: string;
+  dueDate?: string;
+  status: PunchListStatus;
+  raisedBy: string;
+  rectifiedBy?: string;
+  verifiedBy?: string;
+  pinCoords?: DrawingPinCoords;
+  beforePhotoUrl?: string;
+  afterPhotoUrl?: string;
+  remarks?: string;
+  extraData: Record<string, string | number | boolean>;
+}
+
+export type HandoverRecordStatus = "Preparing" | "Issued" | "In DNP" | "Final Signed Off";
+
+export interface ProjectHandoverRecord {
+  id: string;
+  projectId: string;
+  contractorOrgId?: string;
+  certificateNo: string;
+  certificateType:
+    | "Sectional Completion"
+    | "TOC / Substantial Completion"
+    | "Performance Certificate"
+    | "O&M Handover Pack";
+  scopeArea: string;
+  issuedDate?: string;
+  dnpStartDate?: string;
+  dnpEndDate?: string;
+  omManualsComplete: boolean;
+  asBuiltsComplete: boolean;
+  sparesHandedOver: boolean;
+  trainingCompleted: boolean;
+  finalAccountSettled: boolean;
+  status: HandoverRecordStatus;
+  signedBy?: string;
+  remarks?: string;
+  extraData: Record<string, string | number | boolean>;
+}

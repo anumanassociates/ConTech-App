@@ -9,6 +9,7 @@ import { useApp } from "@/lib/store/AppContext";
 import { canUserSeeModuleRecord } from "@/lib/workflow";
 import { computeIpcMetrics } from "@/lib/modules/calculations";
 import { IpcBillRecord } from "@/lib/modules/types";
+import { computeTaxAndPayableBreakdown, getCurrencyMeta } from "@/lib/global/currencyAndTax";
 
 export default function IpcBillsPage({
   params,
@@ -41,6 +42,10 @@ export default function IpcBillsPage({
   const [deductionsNotes, setDeductionsNotes] = useState("5% Retention + 2% TDS");
   const [gstInvoiceNo, setGstInvoiceNo] = useState("");
   const [gstin, setGstin] = useState("");
+  const [lienWaiverStatus, setLienWaiverStatus] =
+    useState<NonNullable<IpcBillRecord["lienWaiverStatus"]>>("Conditional Received");
+  const [retentionReleaseStage, setRetentionReleaseStage] =
+    useState<NonNullable<IpcBillRecord["retentionReleaseStage"]>>("Held");
   const [extraData, setExtraData] = useState<Record<string, string | number | boolean>>({});
 
   if (!project || !currentUser) {
@@ -51,7 +56,8 @@ export default function IpcBillsPage({
     );
   }
 
-  const curSymbol = project.currency === "USD" ? "$" : "₹";
+  const curSymbol = getCurrencyMeta(project.currency).symbol;
+  const isSpecAia = project.commercialMode === "spec_aia";
   const bills = ipcBills.filter(
     (b) => b.projectId === id && canUserSeeModuleRecord(b.contractorOrgId, currentUser)
   );
@@ -72,6 +78,13 @@ export default function IpcBillsPage({
     deductionsAmount: Number(deductionsAmount),
     totalContractValue,
     priorBilledAmount: totalBilled,
+  });
+
+  const taxPreview = computeTaxAndPayableBreakdown({
+    grossAmount: preview.amount,
+    materialOnSiteAmount: Number(materialOnSiteAmount) || 0,
+    deductionsAmount: Number(deductionsAmount) || 0,
+    taxConfig: project.taxConfig,
   });
 
   const isPmc =
@@ -103,8 +116,19 @@ export default function IpcBillsPage({
       deductionsNotes: deductionsNotes || undefined,
       gstInvoiceNo: gstInvoiceNo || undefined,
       gstin: gstin || undefined,
+      lienWaiverStatus,
+      retentionReleaseStage,
       status: "Submitted",
-      extraData,
+      extraData: {
+        ...extraData,
+        taxType: project.taxConfig?.taxType ?? "GST",
+        taxAmount: taxPreview.taxAmount,
+        tdsAmount: taxPreview.tdsAmount,
+        netPayableWithTax: taxPreview.netPayableWithTax,
+        taxSummary: taxPreview.components
+          .map((c) => `${c.label}: ${curSymbol}${c.amount.toLocaleString()}`)
+          .join(" · "),
+      },
     });
     setIpcNo("");
     setExtraData({});
@@ -118,7 +142,12 @@ export default function IpcBillsPage({
           projectId={id}
           projectType={project.projectType ?? "commercial"}
           moduleNo={7}
-          actionLabel={currentUser.role !== "client" ? "Raise IPC / RA Bill" : undefined}
+          subtitle={
+            isSpecAia
+              ? `AIA G702 / G703 Pay Application · Tax Engine: ${project.taxConfig?.taxType ?? "US Sales Tax"}`
+              : `BOQ / RA Billing · Tax Engine: ${project.taxConfig?.taxType ?? "GST"} (${project.taxConfig?.ratePct ?? 18}%)`
+          }
+          actionLabel={currentUser.role !== "client" ? (isSpecAia ? "Raise Pay App (G702)" : "Raise IPC / RA Bill") : undefined}
           onAction={() => setShowAdd(true)}
         />
 
@@ -183,6 +212,15 @@ export default function IpcBillsPage({
                       Net: {curSymbol}
                       {b.netPayableAmount.toLocaleString()}
                     </div>
+                    {b.extraData?.taxSummary && (
+                      <div className="text-[10px] text-[#0037B0] mt-0.5">
+                        {String(b.extraData.taxSummary)} · With Tax:{" "}
+                        <strong>
+                          {curSymbol}
+                          {Number(b.extraData.netPayableWithTax ?? b.netPayableAmount).toLocaleString()}
+                        </strong>
+                      </div>
+                    )}
                   </td>
                   <td className="py-3 px-3 text-[11px] text-[#434655]">
                     <div>{b.gstInvoiceNo ?? "—"} · {b.mbReference ?? "—"}</div>
@@ -198,8 +236,12 @@ export default function IpcBillsPage({
                     <div className="font-mono-tabular text-[11px] text-[#434655] mt-0.5">
                       {b.cumulativeBilledPct}% cumulative
                     </div>
+                    <div className="text-[10px] text-[#747686] mt-0.5">
+                      Lien: <strong>{b.lienWaiverStatus ?? "Not Required"}</strong> · Ret:{" "}
+                      <strong>{b.retentionReleaseStage ?? "Held"}</strong>
+                    </div>
                   </td>
-                  <td className="py-3 px-3 text-right space-x-1">
+                  <td className="py-3 px-3 text-right space-x-1 space-y-1">
                     {isPmc && b.status === "Submitted" && (
                       <button
                         type="button"
@@ -212,22 +254,55 @@ export default function IpcBillsPage({
                     {isClientOrAdmin && b.status === "Certified" && (
                       <button
                         type="button"
-                        onClick={() => advanceIpcStatus(b.id, "Client Approved")}
+                        onClick={() =>
+                          advanceIpcStatus(
+                            b.id,
+                            "Client Approved",
+                            undefined,
+                            b.lienWaiverStatus === "Not Required"
+                              ? "Conditional Received"
+                              : b.lienWaiverStatus
+                          )
+                        }
                         className="px-2.5 py-1 rounded bg-[#006A63] text-white text-[11px] font-bold"
                       >
                         Client Approve
                       </button>
                     )}
                     {(isPmc || isClientOrAdmin) && b.status === "Client Approved" && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          advanceIpcStatus(b.id, "Paid", `UTR-${Date.now().toString().slice(-6)}`)
-                        }
-                        className="px-2.5 py-1 rounded bg-[#15803D] text-white text-[11px] font-bold"
-                      >
-                        Record Payment
-                      </button>
+                      <div className="inline-flex flex-col items-end gap-1">
+                        {b.lienWaiverStatus !== "Unconditional Received" && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              advanceIpcStatus(
+                                b.id,
+                                "Client Approved",
+                                undefined,
+                                "Unconditional Received"
+                              )
+                            }
+                            className="px-2 py-0.5 rounded bg-[#FEF3C7] text-[#92400E] text-[10px] font-bold"
+                          >
+                            Verify Unconditional Lien Waiver
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            advanceIpcStatus(
+                              b.id,
+                              "Paid",
+                              `UTR-${Date.now().toString().slice(-6)}`,
+                              b.lienWaiverStatus ?? "Unconditional Received",
+                              b.retentionReleaseStage ?? "Held"
+                            )
+                          }
+                          className="px-2.5 py-1 rounded bg-[#15803D] text-white text-[11px] font-bold"
+                        >
+                          Record Payment
+                        </button>
+                      </div>
                     )}
                   </td>
                 </tr>
@@ -349,11 +424,49 @@ export default function IpcBillsPage({
                 className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
               />
             </div>
-            <div className="p-3 rounded bg-[#E0F2FE] text-xs font-bold text-[#0369A1] flex flex-wrap gap-4">
-              <span>Cum Qty: {preview.cumulativeQty}</span>
-              <span>Gross: {curSymbol}{preview.amount.toLocaleString()}</span>
-              <span>Net Payable: {curSymbol}{preview.netPayableAmount.toLocaleString()}</span>
-              <span>Billed %: {preview.cumulativeBilledPct}%</span>
+            <div className="grid grid-cols-2 gap-3">
+              <select
+                value={lienWaiverStatus}
+                onChange={(e) =>
+                  setLienWaiverStatus(
+                    e.target.value as NonNullable<IpcBillRecord["lienWaiverStatus"]>
+                  )
+                }
+                className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-xs bg-white"
+              >
+                <option value="Not Required">Lien Waiver: Not Required</option>
+                <option value="Conditional Received">Lien Waiver: Conditional Received</option>
+                <option value="Unconditional Received">Lien Waiver: Unconditional Received</option>
+              </select>
+              <select
+                value={retentionReleaseStage}
+                onChange={(e) =>
+                  setRetentionReleaseStage(
+                    e.target.value as NonNullable<IpcBillRecord["retentionReleaseStage"]>
+                  )
+                }
+                className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-xs bg-white"
+              >
+                <option value="Held">Retention: Held</option>
+                <option value="TOC 50% Released">Retention: TOC 50% Released</option>
+                <option value="Final DNP Released">Retention: Final DNP Released</option>
+              </select>
+            </div>
+            <div className="p-3 rounded bg-[#E0F2FE] text-xs font-bold text-[#0369A1] space-y-1">
+              <div className="flex flex-wrap gap-4">
+                <span>Cum Qty: {preview.cumulativeQty}</span>
+                <span>Gross: {curSymbol}{preview.amount.toLocaleString()}</span>
+                <span>Net Before Tax: {curSymbol}{preview.netPayableAmount.toLocaleString()}</span>
+                <span className="text-[#15803D]">
+                  Total w/ Tax: {curSymbol}{taxPreview.netPayableWithTax.toLocaleString()}
+                </span>
+                <span>Billed %: {preview.cumulativeBilledPct}%</span>
+              </div>
+              {taxPreview.components.length > 0 && (
+                <div className="text-[11px] font-mono-tabular text-[#191C1E]">
+                  {taxPreview.components.map((c) => `${c.label}: ${curSymbol}${c.amount.toLocaleString()}`).join(" | ")}
+                </div>
+              )}
             </div>
 
             <DynamicModuleFields

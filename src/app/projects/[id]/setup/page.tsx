@@ -7,8 +7,10 @@ import {
   Columns,
   Copy,
   Download,
+  FileText,
   FolderTree,
   GitBranch,
+  Globe2,
   Layers,
   Plus,
   Search,
@@ -23,7 +25,23 @@ import {
   ModuleKey,
   PROJECT_TYPE_LABELS,
 } from "@/lib/modules/types";
-import { WbsExecutionMode, WbsMode, WbsNode } from "@/lib/types";
+import {
+  ClassificationStandard,
+  CommercialMode,
+  CurrencyCode,
+  RegionProfile,
+  TaxSplitMode,
+  TaxType,
+  WbsExecutionMode,
+  WbsMode,
+  WbsNode,
+} from "@/lib/types";
+import {
+  CLASSIFICATION_STANDARD_LABELS,
+  getRegionProfileMeta,
+  REGION_PROFILES,
+} from "@/lib/global/regions";
+import { CURRENCIES } from "@/lib/global/currencyAndTax";
 import {
   buildParallelLevelMatrix,
   buildWbsIndex,
@@ -208,13 +226,20 @@ export default function ProjectSetupPage({
     scheduleActivities,
     updateProjectWbsMode,
     updateProjectEnabledModules,
+    updateProjectRegionalConfig,
+    classificationNodes,
+    wbsClassificationMaps,
+    mapWbsToClassification,
+    unmapWbsClassification,
     seedProjectWbsFromCatalog,
     toggleProjectMember,
     updateProjectSla,
   } = useApp();
 
   const project = projects.find((p) => p.id === id);
-  const [tab, setTab] = useState<"wbs" | "subscription" | "people" | "quality" | "safety">("wbs");
+  const [tab, setTab] = useState<
+    "wbs" | "regional" | "subscription" | "people" | "quality" | "safety"
+  >("wbs");
   const [wbsSearch, setWbsSearch] = useState("");
   const [wbsView, setWbsView] = useState<"tree" | "matrix">("tree");
   const [showImportModal, setShowImportModal] = useState(false);
@@ -225,6 +250,8 @@ export default function ProjectSetupPage({
 
   const [syncSourceId, setSyncSourceId] = useState<string>("");
   const [syncNotice, setSyncNotice] = useState<string>("");
+  const [wbsErrorNotice, setWbsErrorNotice] = useState<string>("");
+  const [regionalSaved, setRegionalSaved] = useState(false);
 
   const [slaAssign, setSlaAssign] = useState(project?.slaConfig.assignmentHours ?? 4);
   const [slaReview, setSlaReview] = useState(project?.slaConfig.reviewHours ?? 24);
@@ -324,9 +351,59 @@ export default function ProjectSetupPage({
                 {node.rolledUpActivityCount ? ` · +${node.rolledUpActivityCount} steps` : ""}
               </span>
             ) : null}
+            {wbsClassificationMaps
+              .filter((m) => m.wbsNodeId === node.id)
+              .map((m) => {
+                const cls = classificationNodes.find((c) => c.id === m.classificationNodeId);
+                return cls ? (
+                  <span
+                    key={cls.id}
+                    className="inline-flex items-center gap-1 text-[10px] font-mono-tabular font-bold px-1.5 py-0.5 rounded bg-[#DCFCE7] text-[#15803D]"
+                  >
+                    {cls.code}
+                    <button
+                      type="button"
+                      onClick={() => unmapWbsClassification(node.id, cls.id)}
+                      className="text-[#93000A] ml-0.5"
+                      title="Remove classification link"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ) : null;
+              })}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              value=""
+              onChange={(e) => {
+                if (e.target.value) {
+                  mapWbsToClassification({
+                    wbsNodeId: node.id,
+                    classificationNodeId: e.target.value,
+                    isPrimary: true,
+                  });
+                }
+              }}
+              className="text-[10px] font-bold px-1.5 py-0.5 rounded border border-[#E2E4EC] bg-white text-[#434655] max-w-[130px]"
+              title="Link CSI / Uniclass / CPWD Classification"
+            >
+              <option value="">+ Std Code...</option>
+              {classificationNodes
+                .filter(
+                  (c) =>
+                    !project.classificationStandard ||
+                    project.classificationStandard === "custom" ||
+                    c.standard === project.classificationStandard ||
+                    c.standard === "custom"
+                )
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.code} · {c.title}
+                  </option>
+                ))}
+            </select>
             <button
               type="button"
               onClick={() =>
@@ -378,8 +455,14 @@ export default function ProjectSetupPage({
             )}
             <button
               type="button"
-              onClick={() => deleteWbsNode(node.id)}
-              title="Delete node and descendants"
+              onClick={() => {
+                const res = deleteWbsNode(node.id);
+                if (!res.ok && res.error) {
+                  setWbsErrorNotice(res.error);
+                  setTimeout(() => setWbsErrorNotice(""), 6000);
+                }
+              }}
+              title="Delete node and descendants (blocked if referenced by RFIs or MARs)"
               className="p-1 rounded text-[#747686] hover:text-[#BA1A1A] hover:bg-[#FFDAD6]"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -428,7 +511,7 @@ export default function ProjectSetupPage({
 
         {/* Sub-tabs */}
         <div className="flex flex-wrap border-b border-[#C4C5D7] gap-6">
-          {(["wbs", "subscription", "people", "quality", "safety"] as const).map((t) => (
+          {(["wbs", "regional", "subscription", "people", "quality", "safety"] as const).map((t) => (
             <button
               key={t}
               type="button"
@@ -441,12 +524,243 @@ export default function ProjectSetupPage({
             >
               {t === "wbs"
                 ? "WBS"
+                : t === "regional"
+                ? "Regional, Commercial & Tax"
                 : t === "subscription"
                 ? "Modules & Subscription"
                 : t}
             </button>
           ))}
         </div>
+
+        {wbsErrorNotice && (
+          <div className="p-3 rounded-[6px] bg-[#FFDAD6] border border-[#BA1A1A]/30 text-xs font-bold text-[#93000A]">
+            {wbsErrorNotice}
+          </div>
+        )}
+
+        {tab === "regional" && (
+          <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-5 space-y-5 max-w-3xl">
+            <div>
+              <h2 className="font-headline font-bold text-base text-[#191C1E] flex items-center gap-2">
+                <Globe2 className="w-4 h-4 text-[#0037B0]" />
+                Global Localization, Commercial Mode &amp; Tax Engine
+              </h2>
+              <p className="text-xs text-[#434655] mt-0.5">
+                Configures Inspection aliases (WIR / IR / QA Inspection), Authority Hold point gating, Tax calculations, and BOQ vs. AIA Pay Applications.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-[#434655] mb-1">Region Profile</label>
+                <select
+                  value={project.regionProfile ?? "india"}
+                  onChange={(e) => {
+                    const rp = e.target.value as RegionProfile;
+                    const meta = getRegionProfileMeta(rp);
+                    updateProjectRegionalConfig(id, {
+                      regionProfile: rp,
+                      classificationStandard: meta.defaultClassification,
+                      commercialMode: meta.defaultCommercialMode,
+                      currency: meta.defaultCurrency,
+                      taxConfig: meta.defaultTaxConfig,
+                    });
+                    setRegionalSaved(true);
+                    setTimeout(() => setRegionalSaved(false), 2500);
+                  }}
+                  className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
+                >
+                  {(Object.keys(REGION_PROFILES) as RegionProfile[]).map((k) => (
+                    <option key={k} value={k}>
+                      {REGION_PROFILES[k].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#434655] mb-1">
+                  Classification Standard
+                </label>
+                <select
+                  value={project.classificationStandard ?? "cpwd_is"}
+                  onChange={(e) =>
+                    updateProjectRegionalConfig(id, {
+                      classificationStandard: e.target.value as ClassificationStandard,
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
+                >
+                  {(
+                    Object.keys(CLASSIFICATION_STANDARD_LABELS) as ClassificationStandard[]
+                  ).map((k) => (
+                    <option key={k} value={k}>
+                      {CLASSIFICATION_STANDARD_LABELS[k]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#434655] mb-1">Commercial Mode</label>
+                <select
+                  value={project.commercialMode ?? "boq_sor"}
+                  onChange={(e) =>
+                    updateProjectRegionalConfig(id, {
+                      commercialMode: e.target.value as CommercialMode,
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
+                >
+                  <option value="boq_sor">BOQ / Schedule of Rates (RA / IPC Bills)</option>
+                  <option value="spec_aia">Specification / SOV (AIA G702 &amp; G703 Pay Apps)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#434655] mb-1">Project Currency</label>
+                <select
+                  value={project.currency}
+                  onChange={(e) =>
+                    updateProjectRegionalConfig(id, {
+                      currency: e.target.value as CurrencyCode,
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
+                >
+                  {(Object.keys(CURRENCIES) as CurrencyCode[]).map((c) => (
+                    <option key={c} value={c}>
+                      {CURRENCIES[c].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-[8px] bg-[#F7F9FB] border border-[#E0E2EC] space-y-3">
+              <div className="text-xs font-bold text-[#191C1E]">Automated Tax Engine Settings</div>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-[#434655] mb-1">Tax Type</label>
+                  <select
+                    value={project.taxConfig?.taxType ?? "GST"}
+                    onChange={(e) =>
+                      updateProjectRegionalConfig(id, {
+                        taxConfig: {
+                          taxType: e.target.value as TaxType,
+                          ratePct: project.taxConfig?.ratePct ?? 18,
+                          splitMode: project.taxConfig?.splitMode ?? "cgst_sgst",
+                          tdsPct: project.taxConfig?.tdsPct ?? 0,
+                        },
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded border border-[#C4C5D7] text-xs bg-white"
+                  >
+                    <option value="GST">GST (India)</option>
+                    <option value="VAT">VAT (GCC / EU / SA)</option>
+                    <option value="US_SALES_TAX">US Sales / Use Tax</option>
+                    <option value="NONE">Tax Exempt / None</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#434655] mb-1">Rate (%)</label>
+                  <input
+                    type="number"
+                    step="0.25"
+                    value={project.taxConfig?.ratePct ?? 18}
+                    onChange={(e) =>
+                      updateProjectRegionalConfig(id, {
+                        taxConfig: {
+                          ...(project.taxConfig ?? {
+                            taxType: "GST",
+                            splitMode: "cgst_sgst",
+                            ratePct: 18,
+                          }),
+                          ratePct: Number(e.target.value) || 0,
+                        },
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded border border-[#C4C5D7] text-xs font-mono-tabular bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#434655] mb-1">Split Mode</label>
+                  <select
+                    value={project.taxConfig?.splitMode ?? "cgst_sgst"}
+                    onChange={(e) =>
+                      updateProjectRegionalConfig(id, {
+                        taxConfig: {
+                          ...(project.taxConfig ?? {
+                            taxType: "GST",
+                            ratePct: 18,
+                            splitMode: "cgst_sgst",
+                          }),
+                          splitMode: e.target.value as TaxSplitMode,
+                        },
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded border border-[#C4C5D7] text-xs bg-white"
+                  >
+                    <option value="cgst_sgst">CGST + SGST (Intra-state)</option>
+                    <option value="igst">IGST (Inter-state)</option>
+                    <option value="standard">Standard VAT</option>
+                    <option value="reverse_charge">VAT Reverse Charge</option>
+                    <option value="material_labor">US Material-Only Tax</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-[#434655] mb-1">TDS / Withholding (%)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    value={project.taxConfig?.tdsPct ?? 0}
+                    onChange={(e) =>
+                      updateProjectRegionalConfig(id, {
+                        taxConfig: {
+                          ...(project.taxConfig ?? {
+                            taxType: "GST",
+                            ratePct: 18,
+                            splitMode: "cgst_sgst",
+                          }),
+                          tdsPct: Number(e.target.value) || 0,
+                        },
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded border border-[#C4C5D7] text-xs font-mono-tabular bg-white"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="flex items-center gap-2 text-xs font-bold text-[#191C1E]">
+                <input
+                  type="checkbox"
+                  checked={Boolean(project.authorityHoldGating)}
+                  onChange={(e) =>
+                    updateProjectRegionalConfig(id, {
+                      authorityHoldGating: e.target.checked,
+                    })
+                  }
+                />
+                Enforce Secondary Authority / Civil Defense Witness Sign-Off Gate on Hold Points
+              </label>
+              <label className="flex items-center gap-2 text-xs font-bold text-[#191C1E]">
+                <input
+                  type="checkbox"
+                  checked={Boolean(project.marStrictGate)}
+                  onChange={(e) =>
+                    updateProjectRegionalConfig(id, { marStrictGate: e.target.checked })
+                  }
+                />
+                Strict MAR Gate (block IR/WIR submit when mapped WBS requires an Approved A/B Submittal)
+              </label>
+            </div>
+            {regionalSaved && (
+              <div className="text-xs font-bold text-[#15803D]">
+                Regional configuration synced.
+              </div>
+            )}
+          </div>
+        )}
 
         {tab === "subscription" && (
           <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-5 space-y-4">
@@ -494,7 +808,7 @@ export default function ProjectSetupPage({
                   }
                   className="px-3 py-1.5 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
                 >
-                  Enable All 14 Modules
+                  Preset: Enterprise Full Lifecycle ({MODULE_DEFINITIONS.length} + CDE)
                 </button>
               </div>
             </div>

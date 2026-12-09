@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { FileText, FolderTree, Layers3, Users } from "lucide-react";
+import { BookMarked, FileText, FolderTree, Globe2, Layers3, Users } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
 import { useApp } from "@/lib/store/AppContext";
 import { getFieldCatalogCounts } from "@/lib/modules/fieldCatalog";
@@ -34,10 +34,22 @@ export default function EnginePage() {
       icon: Users,
     },
     {
-      title: "Forms",
-      desc: "Configure RFI, quality checklist, and safety form schemas.",
+      title: "Forms & Parameter Builder",
+      desc: "Configure RFI/WIR/IR ITP checklists, typed measurements, tolerances & mandatory photos.",
       href: "/engine/forms",
       icon: FileText,
+    },
+    {
+      title: "Classifications & WBS Mapper",
+      desc: "Decoupled CSI MasterFormat, Uniclass 2015, CAWS/NRM & CPWD/IS taxonomies mapped to WBS.",
+      href: "/engine/classifications",
+      icon: Globe2,
+    },
+    {
+      title: "Jurisdictional Codes & Crosswalk",
+      desc: "IBC/ACI, Eurocodes, Dubai/SBC, IS/NBC & BNBC clause rules + Authority Hold & MAR gating.",
+      href: "/engine/codes",
+      icon: BookMarked,
     },
   ];
 
@@ -53,7 +65,7 @@ export default function EnginePage() {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {cards.map((c) => {
             const Icon = c.icon;
             return (

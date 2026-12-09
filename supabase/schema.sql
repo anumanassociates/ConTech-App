@@ -49,10 +49,24 @@ create table if not exists public.projects (
   name text not null,
   client_name text not null,
   location text not null,
-  currency text not null default 'INR' check (currency in ('INR', 'USD')),
+  currency text not null default 'INR' check (
+    currency in ('INR', 'AED', 'SAR', 'QAR', 'USD', 'EUR', 'GBP', 'BDT')
+  ),
   project_type text not null default 'commercial' check (
     project_type in ('industrial', 'water', 'metro', 'infrastructure', 'commercial')
   ),
+  region_profile text not null default 'india' check (
+    region_profile in ('usa', 'europe', 'gcc', 'india', 'south_asia')
+  ),
+  classification_standard text not null default 'cpwd_is' check (
+    classification_standard in ('csi_masterformat', 'uniclass', 'caws_nrm', 'cpwd_is', 'custom')
+  ),
+  commercial_mode text not null default 'boq_sor' check (
+    commercial_mode in ('boq_sor', 'spec_aia')
+  ),
+  tax_config jsonb not null default '{"taxType":"GST","ratePct":18,"splitMode":"cgst_sgst","tdsPct":2}'::jsonb,
+  authority_hold_gating boolean not null default false,
+  mar_strict_gate boolean not null default false,
   schedule_type text not null default 'Blank WBS' check (
     schedule_type in ('Blank WBS', 'Standard Residential', 'Asymmetric Infrastructure')
   ),
@@ -63,7 +77,7 @@ create table if not exists public.projects (
   end_date date not null,
   pm_name text not null,
   modules jsonb not null default '["Design","Execution","Daily Log","Quality","Safety"]'::jsonb,
-  enabled_modules jsonb not null default '["rfi","photos","documents","safety","contracts","quality","ipc","dpr","mpr","hindrances","manpower","schedule","mom","dashboards"]'::jsonb,
+  enabled_modules jsonb not null default '["rfi","submittals","permits","photos","documents","safety","contracts","quality","ipc","dpr","mpr","hindrances","manpower","schedule","mom","dashboards","logistics","closeout"]'::jsonb,
   sla_config jsonb not null default '{"assignmentHours":4,"reviewHours":24,"nearBreachHours":2,"noticePeriodHours":24}'::jsonb,
   created_at timestamptz not null default now()
 );
@@ -179,9 +193,20 @@ create table if not exists public.rfi_revisions (
   qty_unit text,
   cost_impact_estimate numeric,
   linked_hindrance_id uuid,
+  linked_reference text,
   linked_item_id uuid,
+  linked_mar_id uuid,
+  authority_hold_status text not null default 'Not Required' check (
+    authority_hold_status in ('Not Required', 'Pending Authority Witness', 'Authority Cleared')
+  ),
+  authority_signed_by text,
+  authority_signed_at timestamptz,
+  authority_clearance_ref text,
+  cde_state text not null default 'WIP' check (cde_state in ('WIP', 'Shared', 'Published', 'Archived')),
+  suitability_code text not null default 'S1',
+  pin_coords jsonb,
   extra_data jsonb not null default '{}'::jsonb,
-  wbs_node_id uuid references public.wbs_nodes(id) on delete set null,
+  wbs_node_id uuid references public.wbs_nodes(id) on delete restrict,
   wbs_path text,
   tower text not null,
   floor text not null default '',
@@ -228,7 +253,7 @@ create table if not exists public.rfi_audit_events (
   event_type text not null check (
     event_type in (
       'Draft created', 'Submitted', 'Assigned', 'Reassigned',
-      'Review started', 'Decision', 'Withdrawn', 'Revoked'
+      'Review started', 'Decision', 'Authority Cleared', 'Withdrawn', 'Revoked'
     )
   ),
   actor_id uuid not null references public.company_people(id) on delete restrict,
@@ -315,6 +340,11 @@ create table if not exists public.project_documents (
   linked_rfi_number text,
   access_permission text not null default 'Contractor' check (access_permission in ('PMC only', 'Contractor', 'Client')),
   file_name text,
+  file_storage_path text,
+  file_mime_type text,
+  file_url text,
+  cde_state text not null default 'WIP' check (cde_state in ('WIP', 'Shared', 'Published', 'Archived')),
+  suitability_code text not null default 'S0',
   extra_data jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );
@@ -347,6 +377,10 @@ create table if not exists public.safety_records (
   induction_summary text,
   equipment_fitness_summary text,
   emergency_drill_summary text,
+  safety_category text not null default 'inspection' check (safety_category in ('inspection', 'jha_swms', 'ptw_loto', 'incident_nearmiss', 'swppp_esg')),
+  loto_tag_no text,
+  swppp_metric text,
+  pin_coords jsonb,
   extra_data jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );
@@ -383,6 +417,8 @@ create table if not exists public.contracts_boq_items (
   ld_clause text,
   subcontractor_summary text,
   eot_summary text,
+  coi_expiry_date date,
+  bond_expiry_date date,
   extra_data jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );
@@ -445,6 +481,8 @@ create table if not exists public.ipc_bills (
   utr_number text,
   cumulative_billed_pct numeric not null default 0,
   status text not null default 'Draft' check (status in ('Draft', 'Submitted', 'Certified', 'Client Approved', 'Paid')),
+  lien_waiver_status text not null default 'Not Required' check (lien_waiver_status in ('Not Required', 'Conditional Received', 'Unconditional Received')),
+  retention_release_stage text not null default 'Held' check (retention_release_stage in ('Held', 'TOC 50% Released', 'Final DNP Released')),
   extra_data jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );
@@ -533,6 +571,9 @@ create table if not exists public.hindrances (
   next_followup_date date,
   status text not null default 'Open' check (status in ('Open', 'Partly resolved', 'Resolved')),
   linked_letter_ref text,
+  fidic_notice_due_at date,
+  fidic_notice_submitted boolean not null default false,
+  fidic_notice_ref text,
   extra_data jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );
@@ -586,6 +627,8 @@ create table if not exists public.schedule_activities (
   resource_loading text,
   revised_version text,
   working_calendar text,
+  lps_status text not null default 'Lookahead' check (lps_status in ('Master', 'Lookahead', 'Constraint Blocked', 'Committed', 'Completed')),
+  ppc_completed boolean,
   extra_data jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );
@@ -894,6 +937,460 @@ grant select, insert, update, delete on
   public.mom_meetings
 to authenticated;
 
+-- 26. V3.1 GLOBAL CLASSIFICATION, CROSSWALK, MAR, PERMITS, BYOL VAULT & CROSS-MODULE HOOKS
+create table if not exists public.rfi_module_links (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id) on delete cascade,
+  contractor_org_id uuid references public.organizations(id) on delete set null,
+  rfi_id uuid not null references public.rfis(id) on delete cascade,
+  rfi_revision_no int not null default 1,
+  rfi_number text not null,
+  wbs_node_id uuid references public.wbs_nodes(id) on delete set null,
+  discipline text not null default 'Civil',
+  target_module text not null check (target_module in ('quality_check', 'dpr', 'hindrance', 'submittals', 'permits', 'change_event', 'schedule', 'logistics', 'closeout')),
+  target_record_id text not null,
+  target_record_ref text not null,
+  link_reason text not null default '',
+  created_by text not null default '',
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.classification_nodes (
+  id uuid primary key default gen_random_uuid(),
+  standard text not null check (standard in ('csi_masterformat', 'uniclass', 'caws_nrm', 'cpwd_is', 'custom')),
+  code text not null,
+  title text not null,
+  parent_code text,
+  level int not null default 1,
+  unique (standard, code)
+);
+
+create table if not exists public.wbs_classification_map (
+  wbs_node_id uuid not null references public.wbs_nodes(id) on delete cascade,
+  classification_node_id uuid not null references public.classification_nodes(id) on delete restrict,
+  is_primary boolean not null default true,
+  primary key (wbs_node_id, classification_node_id)
+);
+
+create table if not exists public.jurisdictional_code_clauses (
+  id uuid primary key default gen_random_uuid(),
+  region_profile text not null check (region_profile in ('usa', 'europe', 'gcc', 'india', 'south_asia')),
+  jurisdiction_code text not null,
+  code_family text not null,
+  clause_number text not null,
+  clause_title text not null,
+  testing_standard text,
+  acceptance_summary text,
+  unique (jurisdiction_code, code_family, clause_number)
+);
+
+create table if not exists public.classification_code_crosswalk (
+  id uuid primary key default gen_random_uuid(),
+  classification_node_id uuid not null references public.classification_nodes(id) on delete cascade,
+  clause_id uuid not null references public.jurisdictional_code_clauses(id) on delete cascade,
+  point_type text not null default 'Hold' check (point_type in ('Hold', 'Witness', 'Review')),
+  requires_authority_signoff boolean not null default false,
+  requires_mar_approval boolean not null default false,
+  checklist_template_id uuid references public.checklist_templates(id) on delete set null
+);
+
+create table if not exists public.project_submittals (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id) on delete cascade,
+  contractor_org_id uuid references public.organizations(id) on delete set null,
+  wbs_node_id uuid references public.wbs_nodes(id) on delete restrict,
+  wbs_path text,
+  classification_node_id uuid references public.classification_nodes(id) on delete set null,
+  submittal_number text not null,
+  revision int not null default 1,
+  category text not null check (category in ('MAR', 'Shop Drawing', 'Method Statement', 'Mix Design', 'Pre-Qualification', 'As-Built')),
+  discipline text not null,
+  title text not null,
+  manufacturer_name text,
+  country_of_origin text,
+  certificate_type text,
+  certificate_number text,
+  certificate_expiry date,
+  status text not null default 'Draft' check (
+    status in (
+      'Draft', 'Submitted', 'Under Review',
+      'Approved (A)', 'Approved with Comments (B)',
+      'Revise & Resubmit (C)', 'Rejected (D)'
+    )
+  ),
+  review_due_date date,
+  reviewed_by text,
+  reviewed_at date,
+  review_remarks text,
+  attachments jsonb not null default '[]'::jsonb,
+  created_by text not null default '',
+  cde_state text not null default 'WIP' check (cde_state in ('WIP', 'Shared', 'Published', 'Archived')),
+  suitability_code text not null default 'S2',
+  extra_data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  unique (project_id, submittal_number, revision)
+);
+
+create table if not exists public.project_permits_noc (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id) on delete cascade,
+  contractor_org_id uuid references public.organizations(id) on delete set null,
+  wbs_node_id uuid references public.wbs_nodes(id) on delete set null,
+  wbs_path text,
+  permit_code text not null,
+  authority_name text not null,
+  permit_title text not null,
+  application_ref text,
+  submitted_date date,
+  target_approval_date date,
+  approved_date date,
+  expiry_date date,
+  is_critical_path boolean not null default true,
+  status text not null default 'Not Started' check (
+    status in ('Not Started', 'Applied', 'Query Raised', 'Approved', 'Expired')
+  ),
+  remarks text,
+  attachments jsonb not null default '[]'::jsonb,
+  extra_data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.org_byol_documents (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references public.organizations(id) on delete cascade,
+  publisher text not null,
+  standard_code text not null,
+  edition_year text not null,
+  license_reference text not null,
+  licensed_seats int not null default 1,
+  storage_path text not null,
+  file_name text,
+  uploaded_by uuid references public.company_people(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.byol_clause_anchors (
+  id uuid primary key default gen_random_uuid(),
+  byol_document_id uuid not null references public.org_byol_documents(id) on delete cascade,
+  clause_id uuid not null references public.jurisdictional_code_clauses(id) on delete cascade,
+  page_number int not null,
+  section_label text
+);
+
+grant select, insert, update, delete on
+  public.rfi_module_links,
+  public.classification_nodes,
+  public.wbs_classification_map,
+  public.jurisdictional_code_clauses,
+  public.classification_code_crosswalk,
+  public.project_submittals,
+  public.project_permits_noc,
+  public.org_byol_documents,
+  public.byol_clause_anchors
+to authenticated;
+
+do $$
+declare
+  tbl text;
+begin
+  foreach tbl in array array[
+    'classification_nodes', 'wbs_classification_map', 'jurisdictional_code_clauses',
+    'classification_code_crosswalk', 'rfi_module_links', 'project_submittals',
+    'project_permits_noc', 'org_byol_documents', 'byol_clause_anchors'
+  ]
+  loop
+    execute format('alter table public.%I enable row level security;', tbl);
+    execute format('drop policy if exists "auth_select_%s" on public.%I;', tbl, tbl);
+    execute format('drop policy if exists "auth_insert_%s" on public.%I;', tbl, tbl);
+    execute format('drop policy if exists "auth_update_%s" on public.%I;', tbl, tbl);
+    execute format('drop policy if exists "auth_delete_%s" on public.%I;', tbl, tbl);
+    execute format('create policy "auth_select_%s" on public.%I for select to authenticated using (true);', tbl, tbl);
+    execute format('create policy "auth_insert_%s" on public.%I for insert to authenticated with check (true);', tbl, tbl);
+    execute format('create policy "auth_update_%s" on public.%I for update to authenticated using (true) with check (true);', tbl, tbl);
+    execute format('create policy "auth_delete_%s" on public.%I for delete to authenticated using (true);', tbl, tbl);
+  end loop;
+end $$;
+
+insert into storage.buckets (id, name, public)
+values ('byol-standards-vault', 'byol-standards-vault', false)
+on conflict (id) do nothing;
+
+create policy "byol_vault_select_org" on storage.objects
+  for select to authenticated
+  using (
+    bucket_id = 'byol-standards-vault'
+    and (
+      (storage.foldername(name))[1] = (public.current_person()).org_id::text
+      or (public.current_person()).role = 'admin'
+    )
+  );
+
+create policy "byol_vault_insert_org" on storage.objects
+  for insert to authenticated
+  with check (
+    bucket_id = 'byol-standards-vault'
+    and (
+      (storage.foldername(name))[1] = (public.current_person()).org_id::text
+      or (public.current_person()).role = 'admin'
+    )
+  );
+
 grant select, update on public.invite_codes to anon;
 grant insert on public.company_people, public.project_members to anon;
 grant execute on function public.current_person() to authenticated;
+
+
+-- ============================================================================
+-- 33. GLOBAL COMPOSITE WORKFLOWS (00-10), CHANGE EVENTS, LOGISTICS & CLOSEOUT
+-- ============================================================================
+
+create table if not exists public.project_stage_gates (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id) on delete cascade,
+  contractor_org_id uuid references public.organizations(id) on delete set null,
+  stage_no int not null check (stage_no between 0 and 7),
+  stage_name text not null,
+  gate_status text not null default 'Not Started' check (
+    gate_status in ('Not Started', 'In Review', 'Approved', 'Conditional')
+  ),
+  lead_reviewer text,
+  signed_off_by text,
+  signed_off_at date,
+  deliverables_summary text not null default '',
+  risk_notes text,
+  extra_data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.project_mail (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id) on delete cascade,
+  contractor_org_id uuid references public.organizations(id) on delete set null,
+  mail_no text not null,
+  mail_type text not null default 'General Letter' check (
+    mail_type in ('Contractual Notice', 'Transmittal', 'Instruction', 'Query', 'General Letter')
+  ),
+  subject text not null,
+  sender_org text not null default '',
+  recipient_org text not null default '',
+  sent_date date not null default current_date,
+  response_due_date date,
+  responded_at date,
+  status text not null default 'Open' check (status in ('Open', 'Responded', 'Closed')),
+  linked_wbs_path text,
+  body_summary text not null default '',
+  response_summary text,
+  cde_state text not null default 'Shared' check (cde_state in ('WIP', 'Shared', 'Published', 'Archived')),
+  extra_data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.change_events (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id) on delete cascade,
+  contractor_org_id uuid references public.organizations(id) on delete set null,
+  change_no text not null,
+  event_type text not null default 'PCO' check (
+    event_type in ('PCO', 'ASI', 'CCD', 'FIDIC Variation')
+  ),
+  title text not null,
+  wbs_path text,
+  linked_rfi_id uuid references public.rfis(id) on delete set null,
+  linked_hindrance_id uuid references public.hindrances(id) on delete set null,
+  boq_item_id uuid references public.contracts_boq_items(id) on delete set null,
+  boq_item_ref text,
+  qty_delta numeric not null default 0,
+  unit text not null default 'LS',
+  rate numeric not null default 0,
+  cost_delta numeric not null default 0,
+  time_impact_days int not null default 0,
+  status text not null default 'Potential' check (
+    status in ('Potential', 'Quoted', 'PMC Recommended', 'Client Approved', 'Executed', 'Rejected')
+  ),
+  raised_by text not null default '',
+  raised_date date not null default current_date,
+  executed_date date,
+  justification text not null default '',
+  cde_state text not null default 'WIP' check (cde_state in ('WIP', 'Shared', 'Published', 'Archived')),
+  extra_data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.project_gate_passes (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id) on delete cascade,
+  contractor_org_id uuid references public.organizations(id) on delete set null,
+  pass_no text not null,
+  direction text not null default 'Inward' check (direction in ('Inward', 'Outward', 'Returnable')),
+  pass_date date not null default current_date,
+  vehicle_no text not null default '',
+  driver_name text not null default '',
+  vendor_or_party text not null default '',
+  material_summary text not null default '',
+  qty_description text not null default '',
+  wbs_path text,
+  po_or_challan_no text,
+  status text not null default 'Requested' check (
+    status in ('Requested', 'Storekeeper Verified', 'PM Approved', 'Security Cleared', 'Rejected')
+  ),
+  requested_by text not null default '',
+  approved_by text,
+  security_guard_name text,
+  cleared_at timestamptz,
+  photo_data_url text,
+  extra_data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.site_inventory_ledger (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id) on delete cascade,
+  contractor_org_id uuid references public.organizations(id) on delete set null,
+  txn_no text not null,
+  txn_type text not null default 'GRN' check (
+    txn_type in ('Opening', 'Indent', 'GRN', 'Store Issue', 'Return', 'Plant Calibration')
+  ),
+  txn_date date not null default current_date,
+  item_code text not null,
+  item_name text not null,
+  unit text not null default 'Nos',
+  quantity numeric not null default 0,
+  wbs_path text,
+  party_name text,
+  equipment_id text,
+  calibration_due_date date,
+  running_hours numeric,
+  recorded_by text not null default '',
+  remarks text,
+  extra_data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.project_assets (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id) on delete cascade,
+  contractor_org_id uuid references public.organizations(id) on delete set null,
+  asset_tag text not null,
+  asset_name text not null,
+  discipline text not null default 'MEP',
+  wbs_path text,
+  location_text text not null default '',
+  manufacturer text,
+  serial_no text,
+  cx_stage text not null default 'Installed' check (
+    cx_stage in ('Installed', 'Pre-Functional', 'FPT Ready', 'FPT Witnessed', 'Commissioned')
+  ),
+  witness_by text,
+  commissioned_date date,
+  om_manual_ref text,
+  extra_data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.punch_list_items (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id) on delete cascade,
+  contractor_org_id uuid references public.organizations(id) on delete set null,
+  snag_no text not null,
+  title text not null,
+  discipline text not null default 'Finishing',
+  severity text not null default 'Major' check (severity in ('Minor', 'Major', 'Critical')),
+  wbs_path text,
+  location_text text not null default '',
+  assigned_trade text not null default '',
+  due_date date,
+  status text not null default 'Open' check (
+    status in ('Open', 'Rectified', 'QC Verified', 'Closed')
+  ),
+  raised_by text not null default '',
+  rectified_by text,
+  verified_by text,
+  pin_coords jsonb,
+  before_photo_url text,
+  after_photo_url text,
+  remarks text,
+  extra_data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.project_handover_records (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id) on delete cascade,
+  contractor_org_id uuid references public.organizations(id) on delete set null,
+  certificate_no text not null,
+  certificate_type text not null default 'TOC / Substantial Completion' check (
+    certificate_type in ('Sectional Completion', 'TOC / Substantial Completion', 'Performance Certificate', 'O&M Handover Pack')
+  ),
+  scope_area text not null default 'Entire Works',
+  issued_date date,
+  dnp_start_date date,
+  dnp_end_date date,
+  om_manuals_complete boolean not null default false,
+  as_builts_complete boolean not null default false,
+  spares_handed_over boolean not null default false,
+  training_completed boolean not null default false,
+  final_account_settled boolean not null default false,
+  status text not null default 'Preparing' check (
+    status in ('Preparing', 'Issued', 'In DNP', 'Final Signed Off')
+  ),
+  signed_by text,
+  remarks text,
+  extra_data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_stage_gates_proj on public.project_stage_gates(project_id, stage_no);
+create index if not exists idx_project_mail_proj on public.project_mail(project_id, sent_date desc);
+create index if not exists idx_change_events_proj on public.change_events(project_id, raised_date desc);
+create index if not exists idx_gate_passes_proj on public.project_gate_passes(project_id, pass_date desc);
+create index if not exists idx_inventory_proj on public.site_inventory_ledger(project_id, txn_date desc);
+create index if not exists idx_assets_proj on public.project_assets(project_id, asset_tag);
+create index if not exists idx_punch_proj on public.punch_list_items(project_id, created_at desc);
+create index if not exists idx_handover_proj on public.project_handover_records(project_id, created_at desc);
+
+do $$
+declare
+  tbl text;
+begin
+  foreach tbl in array array[
+    'project_stage_gates',
+    'project_mail',
+    'change_events',
+    'project_gate_passes',
+    'site_inventory_ledger',
+    'project_assets',
+    'punch_list_items',
+    'project_handover_records'
+  ]
+  loop
+    execute format('alter table public.%I enable row level security;', tbl);
+    execute format('drop policy if exists "auth_select_%s" on public.%I;', tbl, tbl);
+    execute format('drop policy if exists "auth_insert_%s" on public.%I;', tbl, tbl);
+    execute format('drop policy if exists "auth_update_%s" on public.%I;', tbl, tbl);
+    execute format('drop policy if exists "auth_delete_%s" on public.%I;', tbl, tbl);
+
+    execute format(
+      'create policy "auth_select_%s" on public.%I for select to authenticated using (
+        (public.current_person()).role in (''admin'', ''pm_qc'', ''qc_lead'', ''qc_inspector'', ''client'')
+        or (public.current_person()).department in (''Management'', ''CXO'', ''PM'')
+        or contractor_org_id is null
+        or contractor_org_id = (public.current_person()).org_id
+      );',
+      tbl, tbl
+    );
+    execute format('create policy "auth_insert_%s" on public.%I for insert to authenticated with check (true);', tbl, tbl);
+    execute format('create policy "auth_update_%s" on public.%I for update to authenticated using (true) with check (true);', tbl, tbl);
+    execute format('create policy "auth_delete_%s" on public.%I for delete to authenticated using (true);', tbl, tbl);
+  end loop;
+end $$;
+
+grant select, insert, update, delete on
+  public.project_stage_gates,
+  public.project_mail,
+  public.change_events,
+  public.project_gate_passes,
+  public.site_inventory_ledger,
+  public.project_assets,
+  public.punch_list_items,
+  public.project_handover_records
+to authenticated;

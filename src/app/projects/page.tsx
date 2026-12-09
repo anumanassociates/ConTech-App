@@ -14,7 +14,20 @@ import {
 } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
 import { useApp } from "@/lib/store/AppContext";
-import { ScheduleTemplateType, WbsMode } from "@/lib/types";
+import {
+  ClassificationStandard,
+  CommercialMode,
+  CurrencyCode,
+  RegionProfile,
+  ScheduleTemplateType,
+  WbsMode,
+} from "@/lib/types";
+import {
+  CLASSIFICATION_STANDARD_LABELS,
+  getRegionProfileMeta,
+  REGION_PROFILES,
+} from "@/lib/global/regions";
+import { CURRENCIES } from "@/lib/global/currencyAndTax";
 import {
   PROJECT_TYPE_LABELS,
   PROJECT_TYPE_SUBTITLES,
@@ -36,8 +49,13 @@ export default function ProjectsPage() {
   const [name, setName] = useState("");
   const [clientName, setClientName] = useState("");
   const [location, setLocation] = useState("");
-  const [currency, setCurrency] = useState<"INR" | "USD">("INR");
+  const [currency, setCurrency] = useState<CurrencyCode>("INR");
   const [projectType, setProjectType] = useState<ProjectType>("commercial");
+  const [regionProfile, setRegionProfile] = useState<RegionProfile>("india");
+  const [classificationStandard, setClassificationStandard] =
+    useState<ClassificationStandard>("cpwd_is");
+  const [commercialMode, setCommercialMode] = useState<CommercialMode>("boq_sor");
+  const [authorityHoldGating, setAuthorityHoldGating] = useState(false);
   const [scheduleType, setScheduleType] = useState<ScheduleTemplateType>("Blank WBS");
   const [wbsMode, setWbsMode] = useState<WbsMode>("hybrid");
   const [seedFromCatalog, setSeedFromCatalog] = useState(true);
@@ -61,9 +79,18 @@ export default function ProjectsPage() {
         p.location.toLowerCase().includes(search.toLowerCase())
     );
 
+  const handleRegionChange = (nextRegion: RegionProfile) => {
+    setRegionProfile(nextRegion);
+    const meta = getRegionProfileMeta(nextRegion);
+    setClassificationStandard(meta.defaultClassification);
+    setCommercialMode(meta.defaultCommercialMode);
+    setCurrency(meta.defaultCurrency);
+  };
+
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!code.trim() || !name.trim()) return;
+    const regionMeta = getRegionProfileMeta(regionProfile);
     createProject({
       code: code.trim(),
       name: name.trim(),
@@ -71,6 +98,11 @@ export default function ProjectsPage() {
       location: location.trim() || "Site",
       currency,
       projectType,
+      regionProfile,
+      classificationStandard,
+      commercialMode,
+      taxConfig: regionMeta.defaultTaxConfig,
+      authorityHoldGating,
       scheduleType,
       wbsMode,
       seedWbsFromCatalog: seedFromCatalog,
@@ -286,6 +318,45 @@ export default function ProjectsPage() {
                   ))}
                 </select>
               </div>
+              {/* Clean single Project Type selector + Regional Localization */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#434655] mb-1">
+                    Project Region Profile
+                  </label>
+                  <select
+                    value={regionProfile}
+                    onChange={(e) => handleRegionChange(e.target.value as RegionProfile)}
+                    className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-[#FFFFFF]"
+                  >
+                    {(Object.keys(REGION_PROFILES) as RegionProfile[]).map((rp) => (
+                      <option key={rp} value={rp}>
+                        {REGION_PROFILES[rp].label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#434655] mb-1">
+                    Classification Standard
+                  </label>
+                  <select
+                    value={classificationStandard}
+                    onChange={(e) =>
+                      setClassificationStandard(e.target.value as ClassificationStandard)
+                    }
+                    className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-[#FFFFFF]"
+                  >
+                    {(
+                      Object.keys(CLASSIFICATION_STANDARD_LABELS) as ClassificationStandard[]
+                    ).map((cs) => (
+                      <option key={cs} value={cs}>
+                        {CLASSIFICATION_STANDARD_LABELS[cs]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-[#434655] mb-1">
@@ -312,56 +383,66 @@ export default function ProjectsPage() {
                   />
                 </div>
               </div>
-              <div>
-                <label className="block text-xs font-bold text-[#434655] mb-1">
-                  Project Type (Drives Module Fields &amp; Items Catalog)
-                </label>
-                <select
-                  value={projectType}
-                  onChange={(e) => setProjectType(e.target.value as ProjectType)}
-                  className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-[#FFFFFF]"
-                >
-                  {(Object.keys(PROJECT_TYPE_LABELS) as ProjectType[]).map((pt) => (
-                    <option key={pt} value={pt}>
-                      {PROJECT_TYPE_LABELS[pt]} — {PROJECT_TYPE_SUBTITLES[pt]}
-                    </option>
-                  ))}
-                </select>
-              </div>
               <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#434655] mb-1">
+                    Commercial Mode
+                  </label>
+                  <select
+                    value={commercialMode}
+                    onChange={(e) => setCommercialMode(e.target.value as CommercialMode)}
+                    className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-[#FFFFFF]"
+                  >
+                    <option value="boq_sor">BOQ / SOR + RA Bills / IPC</option>
+                    <option value="spec_aia">Spec SOV + AIA G702/G703 Pay Apps</option>
+                  </select>
+                </div>
                 <div>
                   <label className="block text-xs font-bold text-[#434655] mb-1">
                     Currency
                   </label>
                   <select
                     value={currency}
-                    onChange={(e) => setCurrency(e.target.value as "INR" | "USD")}
+                    onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
                     className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-[#FFFFFF]"
                   >
-                    <option value="INR">Currency: INR (₹)</option>
-                    <option value="USD">Currency: USD ($)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-[#434655] mb-1">
-                    Schedule / WBS Template
-                  </label>
-                  <select
-                    value={scheduleType}
-                    onChange={(e) => {
-                      const val = e.target.value as ScheduleTemplateType;
-                      setScheduleType(val);
-                      if (val === "Standard Residential") setWbsMode("synchronous");
-                      else if (val === "Asymmetric Infrastructure") setWbsMode("asynchronous");
-                    }}
-                    className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-[#FFFFFF]"
-                  >
-                    <option value="Blank WBS">Blank WBS (Start Empty)</option>
-                    <option value="Standard Residential">Standard Residential (Sync L3)</option>
-                    <option value="Asymmetric Infrastructure">Asymmetric Infrastructure (L2–L5)</option>
+                    {(Object.keys(CURRENCIES) as CurrencyCode[]).map((cur) => (
+                      <option key={cur} value={cur}>
+                        {CURRENCIES[cur].label}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
+              <div>
+                <label className="block text-xs font-bold text-[#434655] mb-1">
+                  Schedule / WBS Template
+                </label>
+                <select
+                  value={scheduleType}
+                  onChange={(e) => {
+                    const val = e.target.value as ScheduleTemplateType;
+                    setScheduleType(val);
+                    if (val === "Standard Residential") setWbsMode("synchronous");
+                    else if (val === "Asymmetric Infrastructure") setWbsMode("asynchronous");
+                  }}
+                  className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-[#FFFFFF]"
+                >
+                  <option value="Blank WBS">Blank WBS (Start Empty)</option>
+                  <option value="Standard Residential">Standard Residential (Sync L3)</option>
+                  <option value="Asymmetric Infrastructure">Asymmetric Infrastructure (L2–L5)</option>
+                </select>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-[#191C1E] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={authorityHoldGating}
+                  onChange={(e) => setAuthorityHoldGating(e.target.checked)}
+                />
+                <span>
+                  Enforce secondary Authority / Civil Defense Witness sign-off on Crosswalk Hold Points
+                </span>
+              </label>
               <div>
                 <label className="block text-xs font-bold text-[#434655] mb-1">
                   WBS Structure Mode
@@ -386,22 +467,6 @@ export default function ProjectsPage() {
                   Auto-seed WBS from <strong>{PROJECT_TYPE_LABELS[projectType]}</strong> Master Items &amp; Sub-Items catalog
                 </span>
               </label>
-              <div>
-                <label className="block text-xs font-bold text-[#434655] mb-1">
-                  Project Type (Drives Module Fields &amp; Items Catalog)
-                </label>
-                <select
-                  value={projectType}
-                  onChange={(e) => setProjectType(e.target.value as ProjectType)}
-                  className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-[#FFFFFF]"
-                >
-                  {(Object.keys(PROJECT_TYPE_LABELS) as ProjectType[]).map((pt) => (
-                    <option key={pt} value={pt}>
-                      {PROJECT_TYPE_LABELS[pt]} — {PROJECT_TYPE_SUBTITLES[pt]}
-                    </option>
-                  ))}
-                </select>
-              </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-[#434655] mb-1">

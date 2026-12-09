@@ -1,6 +1,9 @@
 import {
+  ChecklistTemplate,
   CompanyPerson,
   DecisionOutcome,
+  Delegation,
+  Project,
   RfiAuditEvent,
   RfiRecord,
   RfiRevision,
@@ -8,6 +11,11 @@ import {
   UserRole,
   WbsNode,
 } from "./types";
+import {
+  ClassificationCrosswalkRule,
+  SubmittalMarRecord,
+  WbsClassificationMap,
+} from "./modules/types";
 import {
   getWbsNodeById,
   isWbsNodeRfiEligible,
@@ -18,7 +26,8 @@ export function validateRevisionForSubmit(
   rev: RfiRevision,
   slaConfig: SlaConfig,
   nowMs: number = Date.now(),
-  projectWbsNodes?: WbsNode[]
+  projectWbsNodes?: WbsNode[],
+  template?: ChecklistTemplate
 ): string[] {
   const errors: string[] = [];
   if (projectWbsNodes && projectWbsNodes.length > 0) {
@@ -84,7 +93,104 @@ export function validateRevisionForSubmit(
     errors.push("Resubmission response to previous comments is required for R2+.");
   }
 
+  if (template) {
+    template.items.forEach((item) => {
+      if (!item.required) return;
+      const ans = rev.checklistAnswers.find((a) => a.itemId === item.id);
+      if (item.dataType && item.dataType !== "check") {
+        if (!ans?.measuredValue?.trim()) {
+          errors.push(`Measured value required for "${item.text}".`);
+        }
+      } else if (!ans?.result) {
+        errors.push(`Checklist response required for "${item.text}".`);
+      }
+    });
+  }
+
   return errors;
+}
+
+export interface DelegatedAuthorityInfo {
+  actingRoles: UserRole[];
+  onBehalfOfName?: string;
+  delegator?: CompanyPerson;
+}
+
+export function resolveDelegatedAuthority(params: {
+  delegations: Delegation[];
+  people: CompanyPerson[];
+  currentUser: CompanyPerson | null;
+  projectId: string;
+  nowMs?: number;
+}): DelegatedAuthorityInfo {
+  const { delegations, people, currentUser, projectId, nowMs = Date.now() } = params;
+  if (!currentUser) return { actingRoles: [] };
+  const todayStr = new Date(nowMs).toISOString().slice(0, 10);
+  const activeDelegation = delegations.find(
+    (d) =>
+      d.projectId === projectId &&
+      d.toPersonId === currentUser.id &&
+      d.startDate <= todayStr &&
+      todayStr <= d.endDate
+  );
+  if (!activeDelegation) return { actingRoles: [currentUser.role] };
+  const delegator = people.find((p) => p.id === activeDelegation.fromPersonId);
+  if (!delegator) return { actingRoles: [currentUser.role] };
+  const roles = Array.from(new Set<UserRole>([currentUser.role, delegator.role]));
+  return {
+    actingRoles: roles,
+    onBehalfOfName: `${delegator.firstName} ${delegator.lastName}`,
+    delegator,
+  };
+}
+
+export function evaluateMarGateForWbs(params: {
+  project?: Project;
+  wbsNodeId?: string;
+  wbsMaps: WbsClassificationMap[];
+  crosswalkRules: ClassificationCrosswalkRule[];
+  submittals: SubmittalMarRecord[];
+}): {
+  required: boolean;
+  satisfied: boolean;
+  blocking: boolean;
+  approvedMar?: SubmittalMarRecord;
+  message?: string;
+} {
+  const { project, wbsNodeId, wbsMaps, crosswalkRules, submittals } = params;
+  if (!project || !wbsNodeId) {
+    return { required: false, satisfied: true, blocking: false };
+  }
+  const clsIds = wbsMaps
+    .filter((m) => m.wbsNodeId === wbsNodeId)
+    .map((m) => m.classificationNodeId);
+  const requiresMar = crosswalkRules.some(
+    (r) => clsIds.includes(r.classificationNodeId) && r.requiresMarApproval
+  );
+  if (!requiresMar) {
+    return { required: false, satisfied: true, blocking: false };
+  }
+
+  const approvedMar = submittals.find(
+    (s) =>
+      s.projectId === project.id &&
+      (s.wbsNodeId === wbsNodeId ||
+        (s.classificationNodeId && clsIds.includes(s.classificationNodeId))) &&
+      (s.status === "Approved (A)" || s.status === "Approved with Comments (B)")
+  );
+  if (approvedMar) {
+    return { required: true, satisfied: true, blocking: false, approvedMar };
+  }
+
+  const blocking = Boolean(project.marStrictGate);
+  return {
+    required: true,
+    satisfied: false,
+    blocking,
+    message: blocking
+      ? "Material Pre-Approval Gate (Strict): An Approved (A/B) MAR / Submittal is required on this WBS classification before requesting site inspection."
+      : "Advisory: Crosswalk requires an Approved (A/B) MAR / Submittal for this WBS classification.",
+  };
 }
 
 export function canUserSeeRfi(
@@ -130,9 +236,14 @@ export function canUserWithdraw(rfi: RfiRecord, user: CompanyPerson): boolean {
   );
 }
 
-export function canUserRevoke(rfi: RfiRecord, userRole: UserRole): boolean {
+export function canUserRevoke(
+  rfi: RfiRecord,
+  userRole: UserRole,
+  delegatedRoles: UserRole[] = []
+): boolean {
+  const effectiveRoles = [userRole, ...delegatedRoles];
   return (
-    userRole === "pm_qc" &&
+    effectiveRoles.includes("pm_qc") &&
     (rfi.status === "Approved" || rfi.status === "Approved with comments")
   );
 }

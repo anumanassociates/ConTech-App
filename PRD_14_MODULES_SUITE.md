@@ -153,3 +153,12 @@ Module 1 ([quality/rfi/page.tsx](file:///c:/00_Storage/Contech%20App/ConTech-App
 ### SQL Setup Order for Fresh or Migrated Environments
 - **Fresh Database (New Supabase Project for New Vercel Project):** Run [schema.sql](file:///c:/00_Storage/Contech%20App/ConTech-App/supabase/schema.sql) in the Supabase SQL Editor.
 - **Upgrade Existing Database:** Run [002_sync_async_wbs.sql](file:///c:/00_Storage/Contech%20App/ConTech-App/supabase/migrations/002_sync_async_wbs.sql) -> [003_14_modules_suite.sql](file:///c:/00_Storage/Contech%20App/ConTech-App/supabase/migrations/003_14_modules_suite.sql) -> [004_v3_perf_and_rfi_qty.sql](file:///c:/00_Storage/Contech%20App/ConTech-App/supabase/migrations/004_v3_perf_and_rfi_qty.sql).
+
+
+---
+
+## V4 Enterprise Lifecycle Expansion (18 Modules + Composite Workflows `00`–`10`)
+
+- **Composite Workflow Explorer (`/projects/[id]/workflows`):** Full `00`–`10` taxonomy covering Governance, RIBA Stage Gates (`01_01`), Statutory Permits (`02`), Design CDE & Formal Mail (`03_04`), CPM & Last Planner System (`04`), Field Production & Gate Logistics (`05`), Quality ITP (`06`), EHS 5-Tab Safety (`07`), Commercial BOQ/PCO/IPC (`08`), Commissioning & 365-Day DNP Handover (`09`), and Executive EVM Dashboards (`10`).
+- **Subscription Preset Expansion (`setup/page.tsx`):** Single-module clients (`["rfi"]`) remain isolated with flat navigation; full-suite enterprise projects enable all **18 modules** (`Preset: Enterprise Full Lifecycle (18 + CDE)`).
+- **Schema Migration:** Apply `supabase/migrations/006_cde_change_logistics_closeout.sql` (also consolidated in `supabase/schema.sql`) to enable ISO 19650 CDE columns, 2D pin coordinates, Change Events, Stage Gates, Formal Mail, Gate Passes, Inventory Ledger, Asset Cx, Punch List, and Handover TOC/DNP tables.

@@ -46,6 +46,8 @@ export default function PersonalHomePage() {
     dprEntries,
     scheduleActivities,
     momMeetings,
+    submittals,
+    permitsNoc,
   } = useSuiteModules();
 
   const [priorityFilter, setPriorityFilter] = useState<"All" | AlertPriority>("All");
@@ -64,6 +66,8 @@ export default function PersonalHomePage() {
         dprEntries,
         scheduleActivities,
         momMeetings,
+        submittals,
+        permitsNoc,
       }),
     [
       currentUser,
@@ -77,6 +81,8 @@ export default function PersonalHomePage() {
       dprEntries,
       scheduleActivities,
       momMeetings,
+      submittals,
+      permitsNoc,
     ]
   );
 

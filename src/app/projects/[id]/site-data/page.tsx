@@ -31,6 +31,13 @@ export default function ProjectSiteDataPage({
     manpowerLogs,
     scheduleActivities,
     momMeetings,
+    submittals,
+    permitsNoc,
+    gatePasses,
+    inventoryLedger,
+    projectAssets,
+    punchListItems,
+    handoverRecords,
   } = useSuiteModules();
 
   const project = projects.find((p) => p.id === id);
@@ -41,6 +48,7 @@ export default function ProjectSiteDataPage({
 
   const countByKey: Record<string, number> = {
     rfi: rfis.filter((x) => x.projectId === id).length,
+    submittals: submittals.filter((x) => x.projectId === id).length,
     photos: sitePhotos.filter((x) => x.projectId === id).length,
     documents: projectDocuments.filter((x) => x.projectId === id).length,
     safety: safetyRecords.filter((x) => x.projectId === id).length,
@@ -53,6 +61,14 @@ export default function ProjectSiteDataPage({
     manpower: manpowerLogs.filter((x) => x.projectId === id).length,
     schedule: scheduleActivities.filter((x) => x.projectId === id).length,
     mom: momMeetings.filter((x) => x.projectId === id).length,
+    permits: permitsNoc.filter((x) => x.projectId === id).length,
+    logistics:
+      gatePasses.filter((x) => x.projectId === id).length +
+      inventoryLedger.filter((x) => x.projectId === id).length,
+    closeout:
+      projectAssets.filter((x) => x.projectId === id).length +
+      punchListItems.filter((x) => x.projectId === id).length +
+      handoverRecords.filter((x) => x.projectId === id).length,
     dashboards: 1,
   };
 
@@ -69,7 +85,7 @@ export default function ProjectSiteDataPage({
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="font-headline font-bold text-[26px] text-[#191C1E]">
-              Site Data — 14 Project Modules
+              Site Data — Suite Modules ({MODULE_DEFINITIONS.length})
             </h1>
             <p className="text-sm text-[#434655]">
               Active Project Type:{" "}
@@ -79,12 +95,20 @@ export default function ProjectSiteDataPage({
               · Configured with Common + {PROJECT_TYPE_LABELS[pType]}-specific fields.
             </p>
           </div>
-          <Link
-            href={`/projects/${id}/setup`}
-            className="px-3.5 py-2 rounded-[6px] border border-[#C4C5D7] bg-white text-xs font-bold text-[#191C1E] hover:bg-[#F2F4F6]"
-          >
-            Project Setup &amp; WBS
-          </Link>
+          <div className="flex items-center gap-2">
+            <Link
+              href={`/projects/${id}/workflows`}
+              className="px-3.5 py-2 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
+            >
+              Composite Workflows (00–10)
+            </Link>
+            <Link
+              href={`/projects/${id}/setup`}
+              className="px-3.5 py-2 rounded-[6px] border border-[#C4C5D7] bg-white text-xs font-bold text-[#191C1E] hover:bg-[#F2F4F6]"
+            >
+              Project Setup &amp; WBS
+            </Link>
+          </div>
         </div>
 
         {groups.map((grp) => {

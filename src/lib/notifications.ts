@@ -1,13 +1,23 @@
 import {
+  ChangeEventRecord,
+  ContractBoqItem,
   DprEntryRecord,
+  GatePassRecord,
   HindranceRecord,
   IpcBillRecord,
   ModuleKey,
   MomMeetingRecord,
+  PermitNocRecord,
   ProjectDocumentRecord,
+  ProjectHandoverRecord,
+  ProjectMailRecord,
+  PunchListItemRecord,
   SafetyRecord,
   ScheduleActivityRecord,
+  SubmittalMarRecord,
 } from "./modules/types";
+import { computeFidicTimeBarStatus } from "./modules/calculations";
+import { getInspectionTerm } from "./global/regions";
 import { computeRfiSla } from "./sla";
 import { CompanyPerson, Project, ProjectMember, RfiRecord } from "./types";
 import { canUserSeeModuleRecord, canUserSeeRfi } from "./workflow";
@@ -64,6 +74,14 @@ export function buildCompositeNotificationsAndTasks(params: {
   dprEntries: DprEntryRecord[];
   scheduleActivities: ScheduleActivityRecord[];
   momMeetings: MomMeetingRecord[];
+  submittals?: SubmittalMarRecord[];
+  permitsNoc?: PermitNocRecord[];
+  contractsBoq?: ContractBoqItem[];
+  projectMail?: ProjectMailRecord[];
+  changeEvents?: ChangeEventRecord[];
+  gatePasses?: GatePassRecord[];
+  punchListItems?: PunchListItemRecord[];
+  handoverRecords?: ProjectHandoverRecord[];
   nowMs?: number;
 }): {
   alerts: CompositeAlert[];
@@ -82,6 +100,13 @@ export function buildCompositeNotificationsAndTasks(params: {
     dprEntries,
     scheduleActivities,
     momMeetings,
+    submittals = [],
+    permitsNoc = [],
+    contractsBoq = [],
+    projectMail = [],
+    gatePasses = [],
+    punchListItems = [],
+    handoverRecords = [],
     nowMs = Date.now(),
   } = params;
 
@@ -200,6 +225,22 @@ export function buildCompositeNotificationsAndTasks(params: {
       });
     }
 
+    if (rev?.authorityHoldStatus === "Pending Authority Witness") {
+      alerts.push({
+        id: `rfi-auth-${r.id}-R${r.currentRevision}`,
+        priority: "High",
+        projectId: project.id,
+        projectName: project.name,
+        moduleKey: "rfi",
+        categoryLabel: `${getInspectionTerm(project.regionProfile)} Authority Hold`,
+        title: `${r.rfiNumber} · Pending Authority Witness`,
+        body: `${rev.activityName} requires Authority / Client clearance before closing hold point.`,
+        timestamp: r.updatedAt,
+        href: `/projects/${project.id}/quality/rfi/${r.id}`,
+        dismissed: false,
+      });
+    }
+
     // Role-targeted tasks
     if (
       r.assignedToPersonId === currentUser.id &&
@@ -270,14 +311,15 @@ export function buildCompositeNotificationsAndTasks(params: {
     }
   });
 
-  // 3. Critical Path Hindrances
+  // 3. Critical Path Hindrances & FIDIC 28-Day Time-Bar Clocks
   hindrances.forEach((h) => {
     const project = allowedProjectMap.get(h.projectId);
     if (!project || !isModEnabled(project, "hindrances") || h.status === "Resolved") return;
     if (!canUserSeeModuleRecord(h.contractorOrgId, currentUser)) return;
+    const tb = computeFidicTimeBarStatus(h, nowMs);
     alerts.push({
       id: `hin-${h.id}`,
-      priority: h.criticalPathImpact ? "High" : "Medium",
+      priority: h.criticalPathImpact || tb.breached || tb.urgency === "critical" ? "High" : "Medium",
       projectId: project.id,
       projectName: project.name,
       moduleKey: "hindrances",
@@ -288,6 +330,22 @@ export function buildCompositeNotificationsAndTasks(params: {
       href: `/projects/${project.id}/hindrances`,
       dismissed: false,
     });
+
+    if (!tb.submitted && (tb.breached || tb.daysRemaining <= 7)) {
+      alerts.push({
+        id: `hin-fidic-${h.id}`,
+        priority: tb.breached || tb.daysRemaining <= 3 ? "High" : "Medium",
+        projectId: project.id,
+        projectName: project.name,
+        moduleKey: "hindrances",
+        categoryLabel: "FIDIC 28d Time-Bar",
+        title: `${h.hindranceNo} · ${tb.breached ? `Time-Bar Breached (${Math.abs(tb.daysRemaining)}d past)` : `Notice Due in ${tb.daysRemaining}d (Day ${tb.daysElapsed}/28)`}`,
+        body: `Log formal Sub-Clause 20.1/20.2 Claim Notice before ${tb.dueDateIso} to preserve EOT/cost entitlement.`,
+        timestamp: tb.dueDateIso,
+        href: `/projects/${project.id}/hindrances`,
+        dismissed: false,
+      });
+    }
   });
 
   // 4. Document Submittals Pending Review
@@ -448,6 +506,196 @@ export function buildCompositeNotificationsAndTasks(params: {
           });
         }
       });
+  });
+
+  // 9. Critical-Path Permits & NOC Expiries (Module 16)
+  const plus30Iso = new Date(nowMs + 30 * 86400 * 1000).toISOString().slice(0, 10);
+  permitsNoc.forEach((perm) => {
+    const project = allowedProjectMap.get(perm.projectId);
+    if (!project || !isModEnabled(project, "permits")) return;
+    if (!canUserSeeModuleRecord(perm.contractorOrgId, currentUser)) return;
+    const isExpiring = Boolean(perm.expiryDate && perm.expiryDate <= plus30Iso);
+    if (
+      perm.status === "Expired" ||
+      perm.status === "Query Raised" ||
+      (perm.isCriticalPath && perm.status !== "Approved") ||
+      isExpiring
+    ) {
+      alerts.push({
+        id: `perm-${perm.id}-${perm.status}`,
+        priority: perm.isCriticalPath || perm.status === "Expired" ? "High" : "Medium",
+        projectId: project.id,
+        projectName: project.name,
+        moduleKey: "permits",
+        categoryLabel: "Statutory Permit / NOC",
+        title: `${perm.permitCode} · ${perm.authorityName}`,
+        body: `${perm.permitTitle} (${perm.status}${perm.expiryDate ? ` · Exp ${perm.expiryDate}` : ""})`,
+        timestamp: perm.expiryDate ?? perm.targetApprovalDate ?? perm.createdAt.slice(0, 10),
+        href: `/projects/${project.id}/permits`,
+        dismissed: false,
+      });
+    }
+  });
+
+  // 10. MAR & Submittal Certificate / Review Alerts (Module 15)
+  submittals.forEach((sub) => {
+    const project = allowedProjectMap.get(sub.projectId);
+    if (!project || !isModEnabled(project, "submittals")) return;
+    if (!canUserSeeModuleRecord(sub.contractorOrgId, currentUser)) return;
+    const certExpired = Boolean(sub.certificateExpiry && sub.certificateExpiry < todayIso);
+    const reviewOverdue = Boolean(
+      sub.status === "Submitted" && sub.reviewDueDate && sub.reviewDueDate < todayIso
+    );
+    if (certExpired || reviewOverdue || sub.status === "Submitted" || sub.status === "Revise & Resubmit (C)") {
+      alerts.push({
+        id: `mar-${sub.id}-${sub.status}`,
+        priority: certExpired || reviewOverdue ? "High" : "Medium",
+        projectId: project.id,
+        projectName: project.name,
+        moduleKey: "submittals",
+        categoryLabel: certExpired ? "MAR Cert Expired" : "Submittal / MAR",
+        title: `${sub.submittalNumber} · ${sub.title}`,
+        body: certExpired
+          ? `${sub.certificateType ?? "Compliance"} cert expired (${sub.certificateExpiry})`
+          : `${sub.status}${sub.reviewDueDate ? ` · Due ${sub.reviewDueDate}` : ""}`,
+        timestamp: sub.reviewDueDate ?? sub.createdAt.slice(0, 10),
+        href: `/projects/${project.id}/submittals`,
+        dismissed: false,
+      });
+    }
+  });
+
+  // 11. Subcontractor COI & Bond Expiries (Module 5)
+  contractsBoq.forEach((boq) => {
+    const project = allowedProjectMap.get(boq.projectId);
+    if (!project || !isModEnabled(project, "contracts")) return;
+    if (!canUserSeeModuleRecord(boq.contractorOrgId, currentUser)) return;
+    const coiExp = boq.coiExpiryDate;
+    const bondExp = boq.bondExpiryDate;
+    const hasCoiAlert = Boolean(coiExp && coiExp <= plus30Iso);
+    const hasBondAlert = Boolean(bondExp && bondExp <= plus30Iso);
+    if (hasCoiAlert || hasBondAlert) {
+      const earliest = [coiExp, bondExp].filter(Boolean).sort()[0] ?? todayIso;
+      const isAlreadyExpired = earliest < todayIso;
+      alerts.push({
+        id: `coi-${boq.id}-${earliest}`,
+        priority: isAlreadyExpired ? "High" : "Medium",
+        projectId: project.id,
+        projectName: project.name,
+        moduleKey: "contracts",
+        categoryLabel: isAlreadyExpired ? "COI / Bond Expired" : "COI / Bond Renewal",
+        title: `${boq.boqItemNo} · ${boq.subcontractorSummary || boq.contractorName}`,
+        body: `${hasCoiAlert ? `COI ${coiExp}` : ""}${hasCoiAlert && hasBondAlert ? " · " : ""}${hasBondAlert ? `Bond ${bondExp}` : ""}`,
+        timestamp: earliest,
+        href: `/projects/${project.id}/contracts?tab=coi`,
+        dismissed: false,
+      });
+    }
+  });
+
+  // 12. Overdue Formal Mail (Folder 03_04 / Module 3)
+  projectMail.forEach((m) => {
+    const project = allowedProjectMap.get(m.projectId);
+    if (!project || !isModEnabled(project, "documents") || m.status !== "Open") return;
+    if (!canUserSeeModuleRecord(m.contractorOrgId, currentUser)) return;
+    const overdue = Boolean(m.responseDueDate && m.responseDueDate < todayIso);
+    if (overdue || m.mailType === "Contractual Notice") {
+      alerts.push({
+        id: `mail-${m.id}`,
+        priority: overdue ? "High" : "Medium",
+        projectId: project.id,
+        projectName: project.name,
+        moduleKey: "documents",
+        categoryLabel: overdue ? "Mail SLA Overdue" : "Formal Mail",
+        title: `${m.mailNo} · ${m.subject}`,
+        body: `${m.mailType} (${m.senderOrg} -> ${m.recipientOrg})${m.responseDueDate ? ` · Due ${m.responseDueDate}` : ""}`,
+        timestamp: m.responseDueDate ?? m.sentDate,
+        href: `/projects/${project.id}/documents?tab=mail`,
+        dismissed: false,
+      });
+    }
+  });
+
+  // 13. Pending Gate Passes (Module 17)
+  gatePasses.forEach((gp) => {
+    const project = allowedProjectMap.get(gp.projectId);
+    if (!project || !isModEnabled(project, "logistics")) return;
+    if (!canUserSeeModuleRecord(gp.contractorOrgId, currentUser)) return;
+    if (gp.status !== "Security Cleared" && gp.status !== "Rejected") {
+      alerts.push({
+        id: `gp-${gp.id}-${gp.status}`,
+        priority: gp.direction === "Outward" ? "Medium" : "Low",
+        projectId: project.id,
+        projectName: project.name,
+        moduleKey: "logistics",
+        categoryLabel: "Gate Pass Clearance",
+        title: `${gp.passNo} (${gp.direction}) · ${gp.status}`,
+        body: `${gp.materialSummary} · Vehicle ${gp.vehicleNo}`,
+        timestamp: gp.passDate,
+        href: `/projects/${project.id}/logistics`,
+        dismissed: false,
+      });
+      if (
+        currentUser.role === "admin" ||
+        currentUser.role === "pm_qc" ||
+        currentUser.role === "pm_contractor"
+      ) {
+        tasks.push({
+          id: `task-gp-${gp.id}`,
+          projectId: project.id,
+          projectName: project.name,
+          priority: "Medium",
+          taskType: "Clear Gate Pass",
+          title: `${gp.passNo} · ${gp.materialSummary}`,
+          subtitle: `${gp.status} · ${gp.vendorOrParty}`,
+          href: `/projects/${project.id}/logistics`,
+        });
+      }
+    }
+  });
+
+  // 14. Open Critical Snags & DNP Expiration (Module 18)
+  punchListItems.forEach((snag) => {
+    const project = allowedProjectMap.get(snag.projectId);
+    if (!project || !isModEnabled(project, "closeout")) return;
+    if (!canUserSeeModuleRecord(snag.contractorOrgId, currentUser)) return;
+    if (snag.status === "Open" || snag.status === "Rectified") {
+      if (snag.severity === "Critical" || snag.status === "Rectified") {
+        alerts.push({
+          id: `snag-${snag.id}-${snag.status}`,
+          priority: snag.severity === "Critical" ? "High" : "Medium",
+          projectId: project.id,
+          projectName: project.name,
+          moduleKey: "closeout",
+          categoryLabel: `${snag.severity} Snag`,
+          title: `${snag.snagNo} · ${snag.title}`,
+          body: `${snag.status} · Trade: ${snag.assignedTrade}${snag.dueDate ? ` · Due ${snag.dueDate}` : ""}`,
+          timestamp: snag.dueDate ?? todayIso,
+          href: `/projects/${project.id}/closeout?tab=punch`,
+          dismissed: false,
+        });
+      }
+    }
+  });
+
+  handoverRecords.forEach((hr) => {
+    const project = allowedProjectMap.get(hr.projectId);
+    if (!project || !isModEnabled(project, "closeout")) return;
+    if (hr.dnpEndDate && hr.dnpEndDate <= plus30Iso && hr.status !== "Final Signed Off") {
+      alerts.push({
+        id: `dnp-${hr.id}`,
+        priority: hr.dnpEndDate < todayIso ? "High" : "Medium",
+        projectId: project.id,
+        projectName: project.name,
+        moduleKey: "closeout",
+        categoryLabel: "DNP Warranty Window",
+        title: `${hr.certificateNo} · DNP Ends ${hr.dnpEndDate}`,
+        body: `Inspect remaining defects and release final retention before Performance Certificate.`,
+        timestamp: hr.dnpEndDate,
+        href: `/projects/${project.id}/closeout?tab=handover`,
+        dismissed: false,
+      });
+    }
   });
 
   const withDismissed = alerts

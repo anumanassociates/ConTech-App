@@ -295,3 +295,24 @@ Every query to `rfis`, `rfi_revisions`, `rfi_attachments`, and `rfi_audit_events
 - `src/lib/modules/itemsCatalog.ts`: Holds **386** clean-formatted master Items & Sub-Items across `industrial` (67), `water` (52), `metro` (57), `infrastructure` (167), and `commercial` (43), browseable at `/engine/items` and convertible to `WbsNode[]` via `buildWbsNodesFromCatalog`.
 - `src/lib/modules/calculations.ts`: Pure deterministic computation helpers for `computeManDays`, `computeBoqAmount`, `computeIpcMetrics`, `computeScheduleStats`, `compileMonthlyMprFromProjectData`, and `computeExecutiveDashboardMetrics` (powering Modules 5, 7, 9, 11, 12, and 14).
 - `src/app/m/field/page.tsx`: Mobile-first quick-capture tabbed interface (`photos` with browser GPS, `dpr`, `safety`, `hindrances`, `manpower`) sharing `WbsCascadingSelector` and `DynamicModuleFields`.
+
+
+---
+
+## 7. V4 Enterprise Lifecycle Extension (`006_cde_change_logistics_closeout.sql`)
+
+### 7.1 Layer A — Composite Workflows (`00`–`10`) & ISO 19650 CDE Overlay
+- **Directory Engine:** `src/lib/global/workflowDirectory.ts` maps 11 construction lifecycle folders (`00_GOVERNANCE_AND_CDE` through `10_REPORTING_AND_ALERTS`) and 39 sub-workflows to live module routes/tabs with single-module (`["rfi"]`) isolation enforced in `WebShell.tsx`.
+- **Explorer UI:** `/projects/[id]/workflows` (`src/app/projects/[id]/workflows/page.tsx`) provides the Folder Tree (`00`–`10`), unified ISO 19650 CDE container matrix (`01_WIP` -> `02_SHARED` -> `03_PUBLISHED` -> `04_ARCHIVED` with Suitability Codes `S0`–`A4`), and `RIBA Stage Gate (01_01)` approvals (`project_stage_gates`).
+- **Formal Correspondence (`03_04`):** Integrated inside `/projects/[id]/documents?tab=mail` (`project_mail`), tracking SLA response deadlines and transmittals across contractor and PMC organizations.
+
+### 7.2 Layer B — Commercial, Last Planner (LPS), EHS & 2D Blueprint Pin Viewer
+- **Industry-Grade 2D Pin Viewer:** `src/components/DrawingPinViewer.tsx` renders multi-page PDFs locally via `pdfjs-dist` (`public/pdf.worker.min.mjs`) and HiDPI image/SVG blueprints (`/sample-drawing-l04.svg`), featuring pan/zoom (`25%`–`400%`), calibrated 2-point distance measurement, slip-sheet revision comparison overlays, and normalized `(xPct, yPct, pageNo)` coordinate pin placement across RFIs (Module 1), Safety (Module 4), and Punch/Snag Lists (Module 18).
+- **Commercial Change Pipeline (`08_02`):** `change_events` (`PCO`, `ASI`, `CCD`, `FIDIC Variation`) escalate directly from quantity/cost-impact RFIs or hindrances and automatically update `contracts_boq_items.revised_qty` (or insert a new Extra/Variation BOQ line) upon `Executed`. `ipc_bills` enforces `Lien Waiver` & `Retention Release Stage` gates before payment release.
+- **FIDIC 28-Day Time-Bar & LPS Constraints:** `computeFidicTimeBarStatus` emits countdown and breach alerts (`Day X / 28`) across `hindrances` and `notifications.ts`. `computeLpsConstraints` cross-checks open RFIs, pending MARs, and pending Permits against `schedule_activities` by WBS code alongside `PPC %`.
+- **EHS 5-Tab Taxonomy:** `/projects/[id]/safety` structures logs into `Inspections & Audits`, `JHA / SWMS & TBT`, `PTW & LOTO`, `Incidents & Near-Miss`, and `SWPPP & Waste ESG` with optional 2D hazard pins.
+
+### 7.3 Layer C — Modules 17 (`logistics`) & 18 (`closeout`) + Mobile Parity
+- **Module 17 (`/projects/[id]/logistics`):** `project_gate_passes` (`Requested -> Storekeeper Verified -> PM Approved -> Security Cleared`) and `site_inventory_ledger` (`Opening + GRN + Returns - Issues` net balance + TPI plant calibration logs).
+- **Module 18 (`/projects/[id]/closeout`):** `project_assets` (`Installed -> Pre-Functional -> FPT Ready -> FPT Witnessed -> Commissioned`), 2D drawing-pinned `punch_list_items` with before/after photo capture, and `project_handover_records` tracking TOC (AIA G704), 365-day DNP warranty countdowns, and O&M handover packs.
+- **Mobile Field Parity (`/m/field`):** Added compressed photo quick-capture tabs for Gate Passes (Module 17) and Snag/Punch Tickets (Module 18).

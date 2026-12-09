@@ -1,13 +1,28 @@
 "use client";
 
-import React, { use, useState } from "react";
-import { X } from "lucide-react";
+import React, { Suspense, use, useEffect, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { FileBadge, MapPin, ShieldCheck, X } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { DynamicModuleFields } from "@/components/DynamicModuleFields";
+import DrawingPinViewer, { DrawingPinItem } from "@/components/DrawingPinViewer";
 import { useApp } from "@/lib/store/AppContext";
 import { canUserSeeModuleRecord } from "@/lib/workflow";
-import { SafetyRecord } from "@/lib/modules/types";
+import { DrawingPinCoords, SafetyRecord } from "@/lib/modules/types";
+import { getRegionProfileMeta, REGIONAL_EHS_CONFIGS } from "@/lib/global/regions";
+
+type SafetyTab = "all" | NonNullable<SafetyRecord["safetyCategory"]>;
+
+const SAFETY_TABS: Array<{ key: SafetyTab; label: string }> = [
+  { key: "all", label: "All EHS Logs" },
+  { key: "inspection", label: "Inspections & Audits" },
+  { key: "jha_swms", label: "JHA / SWMS & TBT" },
+  { key: "ptw_loto", label: "PTW & LOTO Isolations" },
+  { key: "incident_nearmiss", label: "Incidents & Near-Miss" },
+  { key: "swppp_esg", label: "SWPPP & Waste ESG" },
+];
 
 const CHECKLIST_TYPES = [
   "Daily site",
@@ -19,17 +34,19 @@ const CHECKLIST_TYPES = [
   "Hot work",
   "Confined space",
   "Fire",
+  "JHA / SWMS Review",
+  "LOTO Isolation Audit",
+  "SWPPP Erosion Check",
 ];
 
-export default function SafetyChecksPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = use(params);
+function SafetyChecksInner({ id }: { id: string }) {
+  const searchParams = useSearchParams();
+  const urlTab = searchParams.get("tab") as SafetyTab | null;
+
   const {
     projects,
     safetyRecords,
+    projectDocuments,
     currentUser,
     currentOrg,
     addSafetyRecord,
@@ -37,7 +54,17 @@ export default function SafetyChecksPage({
   } = useApp();
   const project = projects.find((p) => p.id === id);
 
+  const [tab, setTab] = useState<SafetyTab>(
+    urlTab && SAFETY_TABS.some((t) => t.key === urlTab) ? urlTab : "all"
+  );
+  const [showPinMap, setShowPinMap] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
+  const [safetyCategory, setSafetyCategory] =
+    useState<NonNullable<SafetyRecord["safetyCategory"]>>("inspection");
+  const [lotoTagNo, setLotoTagNo] = useState("");
+  const [swpppMetric, setSwpppMetric] = useState("");
+  const [pinCoords, setPinCoords] = useState<DrawingPinCoords | undefined>(undefined);
+  const [showModalPinPicker, setShowModalPinPicker] = useState(false);
   const [locationText, setLocationText] = useState("");
   const [checklistType, setChecklistType] = useState("Daily site");
   const [observation, setObservation] = useState("");
@@ -51,6 +78,12 @@ export default function SafetyChecksPage({
   const [ltiCount, setLtiCount] = useState("0");
   const [extraData, setExtraData] = useState<Record<string, string | number | boolean>>({});
 
+  useEffect(() => {
+    if (urlTab && SAFETY_TABS.some((t) => t.key === urlTab)) {
+      setTab(urlTab);
+    }
+  }, [urlTab]);
+
   if (!project || !currentUser) {
     return (
       <WebShell projectId={id}>
@@ -59,12 +92,29 @@ export default function SafetyChecksPage({
     );
   }
 
-  const records = safetyRecords.filter(
+  const allProjectRecords = safetyRecords.filter(
     (r) => r.projectId === id && canUserSeeModuleRecord(r.contractorOrgId, currentUser)
   );
-  const totalManHours = records.reduce((s, r) => s + (r.manHours || 0), 0);
-  const totalLti = records.reduce((s, r) => s + (r.ltiCount || 0), 0);
-  const openCount = records.filter((r) => r.status !== "Closed").length;
+  const records =
+    tab === "all"
+      ? allProjectRecords
+      : allProjectRecords.filter((r) => (r.safetyCategory ?? "inspection") === tab);
+
+  const projectDocs = projectDocuments.filter((d) => d.projectId === id);
+  const safetyPins: DrawingPinItem[] = allProjectRecords
+    .filter((r) => Boolean(r.pinCoords))
+    .map((r) => ({
+      id: r.id,
+      kind: "Safety",
+      code: r.checklistId,
+      title: r.observation,
+      status: r.status,
+      coords: r.pinCoords!,
+    }));
+
+  const totalManHours = allProjectRecords.reduce((s, r) => s + (r.manHours || 0), 0);
+  const totalLti = allProjectRecords.reduce((s, r) => s + (r.ltiCount || 0), 0);
+  const openCount = allProjectRecords.filter((r) => r.status !== "Closed").length;
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -90,10 +140,17 @@ export default function SafetyChecksPage({
       tbtAttendees: Number(tbtAttendees) || 0,
       manHours: Number(manHours) || 0,
       ltiCount: Number(ltiCount) || 0,
+      safetyCategory,
+      lotoTagNo: lotoTagNo.trim() || undefined,
+      swpppMetric: swpppMetric.trim() || undefined,
+      pinCoords,
       extraData,
     });
     setObservation("");
     setCorrectiveAction("");
+    setLotoTagNo("");
+    setSwpppMetric("");
+    setPinCoords(undefined);
     setExtraData({});
     setShowAdd(false);
   };
@@ -107,7 +164,73 @@ export default function SafetyChecksPage({
           moduleNo={4}
           actionLabel="Log Safety / PTW / TBT"
           onAction={() => setShowAdd(true)}
+          extraActions={
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPinMap((m) => !m)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[6px] border border-[#0037B0] text-[#0037B0] text-xs font-bold hover:bg-[#E0E1F4]/40"
+              >
+                <MapPin className="w-3.5 h-3.5" />
+                {showPinMap ? "Hide Safety Hazard Map" : `2D Hazard Pins (${safetyPins.length})`}
+              </button>
+              <Link
+                href={`/projects/${id}/permits`}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[6px] border border-[#006A63] text-[#006A63] text-xs font-bold hover:bg-[#99EFE5]/30"
+              >
+                <FileBadge className="w-3.5 h-3.5" />
+                Module 16: Permits &amp; NOC
+              </Link>
+            </div>
+          }
         />
+
+        {showPinMap && projectDocs.length > 0 && (
+          <DrawingPinViewer
+            documents={projectDocs}
+            pins={safetyPins}
+            title="EHS Hazard & PTW 2D Drawing Overlay"
+            compact
+          />
+        )}
+
+        {/* 5-Tab EHS Taxonomy Filter */}
+        <div className="flex flex-wrap gap-2 border-b border-[#C4C5D7] pb-2">
+          {SAFETY_TABS.map((t) => {
+            const cnt =
+              t.key === "all"
+                ? allProjectRecords.length
+                : allProjectRecords.filter((r) => (r.safetyCategory ?? "inspection") === t.key).length;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => setTab(t.key)}
+                className={`px-3 py-1.5 rounded-[6px] text-xs font-bold border ${
+                  tab === t.key
+                    ? "bg-[#0037B0] text-white border-[#0037B0]"
+                    : "bg-white text-[#434655] border-[#C4C5D7]"
+                }`}
+              >
+                {t.label} ({cnt})
+              </button>
+            );
+          })}
+        </div>
+
+        {(() => {
+          const regionMeta = getRegionProfileMeta(project.regionProfile);
+          const ehsCfg = REGIONAL_EHS_CONFIGS[regionMeta.ehsProfileKey];
+          return (
+            <div className="p-3.5 rounded-[8px] bg-[#EEF2FF] border border-[#C4C5D7] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 font-bold text-[#0037B0]">
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                Active Regional EHS Standard: {ehsCfg.frameworkTitle}
+              </div>
+              <span className="text-[#434655]">{regionMeta.keyCodesSummary}</span>
+            </div>
+          );
+        })()}
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="bg-white border border-[#C4C5D7] rounded-[8px] p-4">
@@ -158,6 +281,21 @@ export default function SafetyChecksPage({
                       PTW: {rec.ptwNo}
                     </span>
                   )}
+                  {rec.lotoTagNo && (
+                    <span className="font-mono-tabular px-2 py-0.5 rounded text-[10px] font-bold bg-[#FCE7F3] text-[#9D174D]">
+                      LOTO: {rec.lotoTagNo}
+                    </span>
+                  )}
+                  {rec.swpppMetric && (
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#DCFCE7] text-[#15803D]">
+                      SWPPP: {rec.swpppMetric}
+                    </span>
+                  )}
+                  {rec.pinCoords && (
+                    <span className="font-mono-tabular px-2 py-0.5 rounded text-[10px] font-bold bg-[#FEF3C7] text-[#92400E]">
+                      Pin: {rec.pinCoords.docNo || "DWG"} ({rec.pinCoords.xPct}%, {rec.pinCoords.yPct}%)
+                    </span>
+                  )}
                 </div>
                 <div className="text-sm font-bold text-[#191C1E]">{rec.observation}</div>
                 <div className="text-xs text-[#434655]">
@@ -167,6 +305,24 @@ export default function SafetyChecksPage({
                 {rec.tbtTopic && (
                   <div className="text-[11px] text-[#006A63]">
                     TBT: {rec.tbtTopic} ({rec.tbtAttendees ?? 0} attendees)
+                  </div>
+                )}
+                {Object.entries(rec.extraData || {})
+                  .filter(([, v]) => v !== "" && v !== false)
+                  .slice(0, 3)
+                  .length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {Object.entries(rec.extraData || {})
+                      .filter(([, v]) => v !== "" && v !== false)
+                      .slice(0, 4)
+                      .map(([k, v]) => (
+                        <span
+                          key={k}
+                          className="px-1.5 py-0.5 rounded bg-[#F7F9FB] border border-[#E0E2EC] text-[10px] font-mono-tabular text-[#434655]"
+                        >
+                          {k}: {String(v)}
+                        </span>
+                      ))}
                   </div>
                 )}
               </div>
@@ -208,13 +364,49 @@ export default function SafetyChecksPage({
                 <X className="w-5 h-5 text-[#747686]" />
               </button>
             </div>
+            <div className="grid grid-cols-3 gap-2">
+              <select
+                value={safetyCategory}
+                onChange={(e) =>
+                  setSafetyCategory(
+                    e.target.value as NonNullable<SafetyRecord["safetyCategory"]>
+                  )
+                }
+                className="px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs bg-white"
+              >
+                <option value="inspection">Inspection / Audit</option>
+                <option value="jha_swms">JHA / SWMS</option>
+                <option value="ptw_loto">PTW &amp; LOTO</option>
+                <option value="incident_nearmiss">Incident / Near-Miss</option>
+                <option value="swppp_esg">SWPPP &amp; Waste ESG</option>
+              </select>
+              <input
+                placeholder="LOTO Lock/Tag No. (optional)"
+                value={lotoTagNo}
+                onChange={(e) => setLotoTagNo(e.target.value)}
+                className="px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
+              />
+              <input
+                placeholder="SWPPP / ESG Metric (optional)"
+                value={swpppMetric}
+                onChange={(e) => setSwpppMetric(e.target.value)}
+                className="px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
+              />
+            </div>
             <div className="grid grid-cols-3 gap-3">
               <select
                 value={checklistType}
                 onChange={(e) => setChecklistType(e.target.value)}
                 className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-xs bg-white"
               >
-                {CHECKLIST_TYPES.map((t) => (
+                {Array.from(
+                  new Set([
+                    ...REGIONAL_EHS_CONFIGS[
+                      getRegionProfileMeta(project.regionProfile).ehsProfileKey
+                    ].checklistTypes,
+                    ...CHECKLIST_TYPES,
+                  ])
+                ).map((t) => (
                   <option key={t} value={t}>
                     {t}
                   </option>
@@ -290,12 +482,63 @@ export default function SafetyChecksPage({
                 className="px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
               />
             </div>
+            <div className="p-3 rounded-[6px] bg-[#F7F9FB] border border-[#E0E2EC] space-y-2">
+              <div className="text-[11px] font-bold text-[#0037B0]">
+                {REGIONAL_EHS_CONFIGS[getRegionProfileMeta(project.regionProfile).ehsProfileKey].frameworkTitle}
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                {REGIONAL_EHS_CONFIGS[
+                  getRegionProfileMeta(project.regionProfile).ehsProfileKey
+                ].extraFields.map((rf) => (
+                  <input
+                    key={rf.key}
+                    type={rf.type === "number" ? "number" : "text"}
+                    placeholder={`${rf.label} (${rf.placeholder})`}
+                    value={String(extraData[rf.key] ?? "")}
+                    onChange={(e) =>
+                      setExtraData((prev) => ({
+                        ...prev,
+                        [rf.key]:
+                          rf.type === "number" ? Number(e.target.value) : e.target.value,
+                      }))
+                    }
+                    className="px-2.5 py-1.5 rounded border border-[#C4C5D7] text-xs bg-white"
+                  />
+                ))}
+              </div>
+            </div>
             <DynamicModuleFields
               moduleNo={4}
               projectType={project.projectType ?? "commercial"}
               values={extraData}
               onChange={setExtraData}
             />
+            {projectDocs.length > 0 && (
+              <div className="space-y-2 border border-[#E0E2EC] rounded-[6px] p-3 bg-[#FAFBFD]">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-[#191C1E] flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-[#0037B0]" />
+                    2D Drawing Hazard Pin {pinCoords ? `(${pinCoords.docNo}: ${pinCoords.xPct}%, ${pinCoords.yPct}%)` : "(Optional)"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowModalPinPicker((v) => !v)}
+                    className="text-[#0037B0] font-bold hover:underline"
+                  >
+                    {showModalPinPicker ? "Hide Map" : "Drop Hazard Pin"}
+                  </button>
+                </div>
+                {showModalPinPicker && (
+                  <DrawingPinViewer
+                    documents={projectDocs}
+                    pins={safetyPins}
+                    selectedCoords={pinCoords}
+                    onSelectCoords={setPinCoords}
+                    compact
+                  />
+                )}
+              </div>
+            )}
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -315,5 +558,18 @@ export default function SafetyChecksPage({
         </div>
       )}
     </WebShell>
+  );
+}
+
+export default function SafetyChecksPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = use(params);
+  return (
+    <Suspense fallback={<div className="p-6 text-xs text-[#434655]">Loading Safety EHS...</div>}>
+      <SafetyChecksInner id={id} />
+    </Suspense>
   );
 }

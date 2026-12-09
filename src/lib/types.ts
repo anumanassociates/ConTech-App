@@ -1,4 +1,11 @@
-import { ModuleKey, ProjectType } from "./modules/types";
+import {
+  CdeState,
+  ClassificationStandardKey,
+  DrawingPinCoords,
+  ModuleKey,
+  ProjectType,
+  SuitabilityCode,
+} from "./modules/types";
 
 export type OrgType = "contractor" | "qc_team" | "client";
 
@@ -99,6 +106,44 @@ export type WbsMode = "synchronous" | "asynchronous" | "hybrid";
 
 export type WbsExecutionMode = "parallel" | "sequential";
 
+export type RegionProfile = "usa" | "europe" | "gcc" | "india" | "south_asia";
+
+export type ClassificationStandard =
+  | "csi_masterformat"
+  | "uniclass"
+  | "caws_nrm"
+  | "cpwd_is"
+  | "custom";
+
+export type CommercialMode = "boq_sor" | "spec_aia";
+
+export type CurrencyCode =
+  | "INR"
+  | "AED"
+  | "SAR"
+  | "QAR"
+  | "USD"
+  | "EUR"
+  | "GBP"
+  | "BDT";
+
+export type TaxType = "GST" | "VAT" | "US_SALES_TAX" | "NONE";
+
+export type TaxSplitMode =
+  | "cgst_sgst"
+  | "igst"
+  | "standard"
+  | "reverse_charge"
+  | "material_labor";
+
+export interface TaxConfig {
+  taxType: TaxType;
+  ratePct: number;
+  splitMode: TaxSplitMode;
+  tdsPct?: number;
+  laborTaxExemptPct?: number;
+}
+
 export type ScheduleTemplateType =
   | "Blank WBS"
   | "Standard Residential"
@@ -110,8 +155,14 @@ export interface Project {
   name: string;
   clientName: string;
   location: string;
-  currency: "INR" | "USD";
+  currency: CurrencyCode;
   projectType: ProjectType;
+  regionProfile?: RegionProfile;
+  classificationStandard?: ClassificationStandard;
+  commercialMode?: CommercialMode;
+  taxConfig?: TaxConfig;
+  authorityHoldGating?: boolean;
+  marStrictGate?: boolean;
   scheduleType: ScheduleTemplateType;
   wbsMode: WbsMode;
   startDate: string;
@@ -153,6 +204,12 @@ export interface ChecklistTemplateItem {
   id: string;
   text: string;
   mandatoryPhoto: boolean;
+  dataType?: "check" | "number" | "text" | "select" | "boolean";
+  unit?: string;
+  standardRef?: string;
+  acceptanceCriteria?: string;
+  required?: boolean;
+  options?: string[];
 }
 
 export interface ChecklistTemplate {
@@ -171,12 +228,18 @@ export interface ChecklistAnswer {
   remarks: string;
   photoAttached: boolean;
   photoName?: string;
+  measuredValue?: string;
 }
 
 export interface RfiAttachment {
   id: string;
   name: string;
   type: string;
+  fileType?: "image" | "video" | "pdf";
+  stage?: "Before" | "During" | "After";
+  category?: "Quality" | "Testing" | "Material" | "Progress" | "Safety";
+  gpsLatLng?: string;
+  caption?: string;
   dataUrl?: string;
   storagePath?: string;
   sizeBytes?: number;
@@ -195,6 +258,7 @@ export interface RfiAuditEvent {
     | "Reassigned"
     | "Review started"
     | "Decision"
+    | "Authority Cleared"
     | "Withdrawn"
     | "Revoked";
   actorId: string;
@@ -220,7 +284,19 @@ export interface RfiRevision {
   qtyUnit?: string;
   costImpactEstimate?: number;
   linkedHindranceId?: string;
+  linkedReference?: string;
   linkedItemId?: string;
+  linkedMarId?: string;
+  authorityHoldStatus?:
+    | "Not Required"
+    | "Pending Authority Witness"
+    | "Authority Cleared";
+  authoritySignedByName?: string;
+  authoritySignedAt?: string;
+  authorityClearanceRef?: string;
+  cdeState?: CdeState;
+  suitabilityCode?: SuitabilityCode;
+  pinCoords?: DrawingPinCoords;
   extraData?: Record<string, string | number | boolean>;
   wbsNodeId?: string;
   wbsPath?: string;

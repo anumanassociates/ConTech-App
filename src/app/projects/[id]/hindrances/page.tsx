@@ -7,6 +7,7 @@ import { ModuleHeader } from "@/components/ModuleHeader";
 import { DynamicModuleFields } from "@/components/DynamicModuleFields";
 import { useApp } from "@/lib/store/AppContext";
 import { canUserSeeModuleRecord } from "@/lib/workflow";
+import { computeFidicTimeBarStatus } from "@/lib/modules/calculations";
 import { HindranceRecord } from "@/lib/modules/types";
 
 const HINDRANCE_CATEGORIES = [
@@ -35,6 +36,7 @@ export default function HindrancesPage({
     currentOrg,
     addHindrance,
     updateHindranceStatus,
+    markHindranceFidicNotice,
   } = useApp();
   const project = projects.find((p) => p.id === id);
 
@@ -126,64 +128,103 @@ export default function HindrancesPage({
         </div>
 
         <div className="space-y-3">
-          {list.map((h) => (
-            <div
-              key={h.id}
-              className="bg-white border border-[#C4C5D7] rounded-[8px] p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
-            >
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono-tabular text-xs font-bold text-[#0037B0]">
-                    {h.hindranceNo}
-                  </span>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#ECEEF0] text-[#191C1E]">
-                    {h.category}
-                  </span>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#E0F2FE] text-[#0369A1]">
-                    Party: {h.responsibleParty}
-                  </span>
-                  {h.criticalPathImpact && (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#FFDAD6] text-[#93000A]">
-                      Critical Path
+          {list.map((h) => {
+            const tb = computeFidicTimeBarStatus(h);
+            return (
+              <div
+                key={h.id}
+                className="bg-white border border-[#C4C5D7] rounded-[8px] p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
+              >
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono-tabular text-xs font-bold text-[#0037B0]">
+                      {h.hindranceNo}
                     </span>
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#ECEEF0] text-[#191C1E]">
+                      {h.category}
+                    </span>
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#E0F2FE] text-[#0369A1]">
+                      Party: {h.responsibleParty}
+                    </span>
+                    {h.criticalPathImpact && (
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#FFDAD6] text-[#93000A]">
+                        Critical Path
+                      </span>
+                    )}
+                    <span
+                      className={`font-mono-tabular px-2 py-0.5 rounded text-[10px] font-bold ${
+                        tb.submitted
+                          ? "bg-[#DCFCE7] text-[#15803D]"
+                          : tb.breached || tb.urgency === "critical"
+                            ? "bg-[#FFDAD6] text-[#93000A]"
+                            : tb.urgency === "warning"
+                              ? "bg-[#FEF3C7] text-[#B45309]"
+                              : "bg-[#F2F4F6] text-[#434655]"
+                      }`}
+                    >
+                      {tb.submitted
+                        ? `FIDIC Notice Sent (${h.fidicNoticeRef || h.linkedLetterRef || "Logged"})`
+                        : tb.breached
+                          ? `FIDIC 28d Time-Bar Breached (${Math.abs(tb.daysRemaining)}d past)`
+                          : `FIDIC 28d Notice: Day ${tb.daysElapsed}/28 (${tb.daysRemaining}d left)`}
+                    </span>
+                    {(h.linkedLetterRef || h.extraData?.linkedRfiNumber) && (
+                      <span className="font-mono-tabular px-2 py-0.5 rounded text-[10px] font-bold bg-[#E0E1F4] text-[#0037B0]">
+                        Linked {String(h.extraData?.linkedRfiNumber || h.linkedLetterRef)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-sm font-bold text-[#191C1E]">{h.description}</div>
+                  <div className="text-xs text-[#434655]">
+                    <strong>Location:</strong> {h.locationText} ·{" "}
+                    <strong>Days Lost:</strong> {h.daysLost} ·{" "}
+                    <strong>Claim/EOT:</strong> {h.eotOrCostClaim ?? "—"}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {!tb.submitted && h.status !== "Resolved" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        markHindranceFidicNotice(
+                          h.id,
+                          `FIDIC-20.1-${h.hindranceNo}-${new Date().toISOString().slice(0, 10)}`
+                        )
+                      }
+                      className="px-2.5 py-1.5 rounded-[6px] border border-[#0037B0] text-[#0037B0] text-xs font-bold hover:bg-[#E0E1F4]/40"
+                    >
+                      Log Formal 28d Notice
+                    </button>
+                  )}
+                  <span
+                    className={`px-2.5 py-1 rounded text-xs font-bold ${
+                      h.status === "Resolved"
+                        ? "bg-[#DCFCE7] text-[#14532D]"
+                        : "bg-[#FEF3C7] text-[#78350F]"
+                    }`}
+                  >
+                    {h.status}
+                  </span>
+                  {h.status !== "Resolved" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateHindranceStatus(
+                          h.id,
+                          "Resolved",
+                          new Date().toISOString().slice(0, 10)
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
+                    >
+                      Mark Resolved
+                    </button>
                   )}
                 </div>
-                <div className="text-sm font-bold text-[#191C1E]">{h.description}</div>
-                <div className="text-xs text-[#434655]">
-                  <strong>Location:</strong> {h.locationText} ·{" "}
-                  <strong>Days Lost:</strong> {h.daysLost} ·{" "}
-                  <strong>Claim/EOT:</strong> {h.eotOrCostClaim ?? "—"}
-                </div>
               </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <span
-                  className={`px-2.5 py-1 rounded text-xs font-bold ${
-                    h.status === "Resolved"
-                      ? "bg-[#DCFCE7] text-[#14532D]"
-                      : "bg-[#FEF3C7] text-[#78350F]"
-                  }`}
-                >
-                  {h.status}
-                </span>
-                {h.status !== "Resolved" && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateHindranceStatus(
-                        h.id,
-                        "Resolved",
-                        new Date().toISOString().slice(0, 10)
-                      )
-                    }
-                    className="px-3 py-1.5 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
-                  >
-                    Mark Resolved
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 

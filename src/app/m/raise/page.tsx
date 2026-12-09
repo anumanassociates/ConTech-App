@@ -2,7 +2,7 @@
 
 import React, { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Camera, Trash2, WifiOff } from "lucide-react";
+import { WifiOff } from "lucide-react";
 import { MobileShell } from "@/components/MobileShell";
 import { GlossaryTooltip } from "@/components/GlossaryTooltip";
 import {
@@ -11,9 +11,17 @@ import {
   WbsSelectionValue,
 } from "@/components/WbsCascadingSelector";
 import { DynamicModuleFields } from "@/components/DynamicModuleFields";
-import { prepareRfiAttachment } from "@/lib/media/uploadMedia";
+import { RfiStagedAttachmentsEditor } from "@/components/RfiStagedAttachmentsEditor";
+import { RfiCrosswalkChecklistSection } from "@/components/RfiCrosswalkChecklistSection";
 import { useApp } from "@/lib/store/AppContext";
-import { PointType, RfiAttachment, RfiCategory, RfiType } from "@/lib/types";
+import { getInspectionTerm } from "@/lib/global/regions";
+import {
+  ChecklistAnswer,
+  PointType,
+  RfiAttachment,
+  RfiCategory,
+  RfiType,
+} from "@/lib/types";
 
 const IR_TYPES: RfiType[] = ["Inspection", "Material approval"];
 const INFO_TYPES: RfiType[] = ["Technical query", "Drawing clarification", "Change"];
@@ -139,6 +147,10 @@ function MobileRaiseRfiInner() {
   const [attachments, setAttachments] = useState<RfiAttachment[]>(
     existingRev?.attachments ?? []
   );
+  const [templateId, setTemplateId] = useState<string>(existingRev?.templateId ?? "");
+  const [checklistAnswers, setChecklistAnswers] = useState<ChecklistAnswer[]>(
+    existingRev?.checklistAnswers ?? []
+  );
   const [errors, setErrors] = useState<string[]>([]);
 
   if (!project || !currentUser) {
@@ -150,25 +162,7 @@ function MobileRaiseRfiInner() {
   }
 
   const projectBoq = contractsBoq.filter((b) => b.projectId === project.id);
-
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    const uploader = `${currentUser.firstName} ${currentUser.lastName}`;
-    void Promise.all(
-      Array.from(files).map((file) =>
-        prepareRfiAttachment({
-          file,
-          projectId: project.id,
-          uploadedBy: uploader,
-          isCloudConnected,
-        })
-      )
-    ).then((list) => {
-      setAttachments((prev) => [...prev, ...list]);
-    });
-    e.target.value = "";
-  };
+  const inspTerm = getInspectionTerm(project.regionProfile);
 
   const handleSave = (submitNow: boolean) => {
     if (activity === "Other" && !otherActivity.trim()) {
@@ -221,7 +215,7 @@ function MobileRaiseRfiInner() {
             : subLocation,
         element: element || subLocation || "General",
         discipline: resolvedDiscipline,
-        templateId: `tpl-${resolvedDiscipline.toLowerCase()}`,
+        templateId: templateId || `tpl-${resolvedDiscipline.toLowerCase()}`,
         activityName: resolvedActivityName,
         pointType,
         workDescription,
@@ -233,7 +227,7 @@ function MobileRaiseRfiInner() {
         declarationAccepted:
           rfiCategory === "Request for Information" ? true : declaration,
         resubmissionResponse,
-        checklistAnswers: [],
+        checklistAnswers,
         attachments,
       },
     });
@@ -321,7 +315,7 @@ function MobileRaiseRfiInner() {
                     : "text-[#434655]"
                 }`}
               >
-                Inspection (IR)
+                Inspection ({inspTerm})
               </button>
               <button
                 type="button"
@@ -498,6 +492,22 @@ function MobileRaiseRfiInner() {
             columns={1}
           />
 
+          <RfiCrosswalkChecklistSection
+            project={project}
+            wbsNodeId={wbsSel.wbsNodeId ?? ""}
+            discipline={activity === "Other" ? "Other" : activity}
+            isInfoRequest={rfiCategory === "Request for Information"}
+            templateId={templateId}
+            onTemplateChange={(tpl) => {
+              if (tpl) {
+                setTemplateId(tpl.id);
+                setPointType(tpl.pointType);
+              }
+            }}
+            checklistAnswers={checklistAnswers}
+            onAnswersChange={setChecklistAnswers}
+          />
+
           <div>
             <label className="block text-xs font-bold text-[#434655] mb-1">
               Drawing number &amp; revision
@@ -534,58 +544,16 @@ function MobileRaiseRfiInner() {
           </div>
         </div>
 
-        {/* 3. Verification Photo */}
-        <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="text-xs font-bold text-[#191C1E]">
-                {rfiCategory === "Request for Information"
-                  ? "Supporting Sketch / Photo (Optional)"
-                  : "Site Verification Photo(s) *"}
-              </div>
-              <div className="text-[11px] text-[#434655]">
-                Auto-compressed for fast site upload
-              </div>
-            </div>
-            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#006A63] text-white text-xs font-bold cursor-pointer">
-              <Camera className="w-3.5 h-3.5" />
-              Capture
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                multiple
-                onChange={handleImageUpload}
-                className="hidden"
-              />
-            </label>
-          </div>
-          {attachments.length > 0 && (
-            <div className="grid grid-cols-3 gap-2">
-              {attachments.map((att) => (
-                <div key={att.id} className="relative">
-                  {att.dataUrl && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={att.dataUrl}
-                      alt={att.name}
-                      className="w-full h-16 object-cover rounded-[4px] border border-[#C4C5D7]"
-                    />
-                  )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setAttachments((prev) => prev.filter((a) => a.id !== att.id))
-                    }
-                    className="absolute top-0.5 right-0.5 bg-white/90 rounded p-0.5 text-[#BA1A1A]"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        {/* 3. Staged Verification Evidence */}
+        <RfiStagedAttachmentsEditor
+          projectId={project.id}
+          uploadedBy={`${currentUser.firstName} ${currentUser.lastName}`}
+          isCloudConnected={isCloudConnected}
+          isInfoRequest={rfiCategory === "Request for Information"}
+          attachments={attachments}
+          onChange={setAttachments}
+          compact
+        />
 
         {existingRfi && existingRfi.currentRevision > 1 && (
           <div className="bg-[#FEF3C7] border border-[#FCD34D] rounded-[8px] p-3.5 space-y-1.5">
@@ -633,7 +601,7 @@ function MobileRaiseRfiInner() {
           onClick={() => handleSave(true)}
           className="py-2.5 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
         >
-          {rfiCategory === "Request for Information" ? "Submit RFI" : "Submit IR"}
+          {rfiCategory === "Request for Information" ? "Submit RFI" : `Submit ${inspTerm}`}
         </button>
       </div>
     </MobileShell>

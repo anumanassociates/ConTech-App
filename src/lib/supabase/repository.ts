@@ -23,6 +23,7 @@ import { ModuleKey } from "../modules/types";
 
 const ALL_MODULES: ModuleKey[] = [
   "rfi",
+  "submittals",
   "photos",
   "documents",
   "safety",
@@ -35,7 +36,10 @@ const ALL_MODULES: ModuleKey[] = [
   "manpower",
   "schedule",
   "mom",
+  "permits",
   "dashboards",
+  "logistics",
+  "closeout",
 ];
 
 // Explicit projections — avoid `select("*")` and heavy JSON media arrays at boot
@@ -44,6 +48,8 @@ const PEOPLE_COLS_004 =
 const PEOPLE_COLS_FALLBACK =
   "id,org_id,employee_id,first_name,last_name,phone,email,designation,department,role,discipline,status";
 
+const PROJECT_COLS_005 =
+  "id,code,name,client_name,location,currency,project_type,region_profile,classification_standard,commercial_mode,tax_config,authority_hold_gating,mar_strict_gate,schedule_type,wbs_mode,start_date,end_date,pm_name,modules,enabled_modules,sla_config";
 const PROJECT_COLS =
   "id,code,name,client_name,location,currency,project_type,schedule_type,wbs_mode,start_date,end_date,pm_name,modules,enabled_modules,sla_config";
 
@@ -52,6 +58,8 @@ const WBS_COLS_004 =
 const WBS_COLS_FALLBACK =
   "id,project_id,parent_id,level_type,name,code,depth,execution_mode,stream_group,allow_rfi,sort_order";
 
+const REV_LIST_COLS_005 =
+  "rfi_id,revision_no,status,rfi_category,rfi_type,cost_or_time_impact,affects_quantity,boq_item_id,qty_delta,qty_unit,cost_impact_estimate,linked_hindrance_id,linked_reference,linked_item_id,linked_mar_id,authority_hold_status,authority_signed_by,authority_signed_at,authority_clearance_ref,extra_data,wbs_node_id,wbs_path,tower,floor,sub_location,element,discipline,template_id,activity_name,point_type,work_description,drawing_number,requested_inspection_at,site_contact_name,site_contact_phone,meeting_point,self_checked_by,declaration_accepted,prerequisite_rfi_number,checklist_answers,resubmission_response,summary_of_changes,submitted_at,assigned_at,review_started_at,decided_at,decided_by,decision,official_remarks,withdrawal_reason,revoke_reason,is_locked";
 const REV_LIST_COLS_004 =
   "rfi_id,revision_no,status,rfi_category,rfi_type,cost_or_time_impact,affects_quantity,boq_item_id,qty_delta,qty_unit,cost_impact_estimate,linked_hindrance_id,linked_item_id,extra_data,wbs_node_id,wbs_path,tower,floor,sub_location,element,discipline,template_id,activity_name,point_type,work_description,drawing_number,requested_inspection_at,site_contact_name,site_contact_phone,meeting_point,self_checked_by,declaration_accepted,prerequisite_rfi_number,checklist_answers,resubmission_response,summary_of_changes,submitted_at,assigned_at,review_started_at,decided_at,decided_by,decision,official_remarks,withdrawal_reason,revoke_reason,is_locked";
 const REV_LIST_COLS_003 =
@@ -120,7 +128,16 @@ function mapRevisionRow(r: RawRow): RfiRevision {
     costImpactEstimate:
       r.cost_impact_estimate != null ? Number(r.cost_impact_estimate) : undefined,
     linkedHindranceId: r.linked_hindrance_id ?? undefined,
+    linkedReference: r.linked_reference ?? undefined,
     linkedItemId: r.linked_item_id ?? undefined,
+    linkedMarId: r.linked_mar_id ?? undefined,
+    authorityHoldStatus: r.authority_hold_status ?? "Not Required",
+    authoritySignedByName: r.authority_signed_by ?? undefined,
+    authoritySignedAt: r.authority_signed_at ?? undefined,
+    authorityClearanceRef: r.authority_clearance_ref ?? undefined,
+    cdeState: r.cde_state ?? undefined,
+    suitabilityCode: r.suitability_code ?? undefined,
+    pinCoords: r.pin_coords ?? undefined,
     extraData: r.extra_data ?? {},
     wbsNodeId: r.wbs_node_id ?? undefined,
     wbsPath: r.wbs_path ?? undefined,
@@ -218,7 +235,24 @@ export async function fetchBootstrapIdentityFromSupabase(): Promise<BootstrapIde
     return res;
   };
 
+  const projectsQuery = async () => {
+    const p5 = await supabase
+      .from("projects")
+      .select(PROJECT_COLS_005)
+      .order("created_at", { ascending: false });
+    if (!p5.error) return p5;
+    return supabase
+      .from("projects")
+      .select(PROJECT_COLS)
+      .order("created_at", { ascending: false });
+  };
+
   const revsSummaryQuery = async () => {
+    const r5 = await supabase
+      .from("rfi_revisions")
+      .select(REV_LIST_COLS_005)
+      .order("revision_no", { ascending: true });
+    if (!r5.error) return r5;
     const r4 = await supabase
       .from("rfi_revisions")
       .select(REV_LIST_COLS_004)
@@ -249,7 +283,7 @@ export async function fetchBootstrapIdentityFromSupabase(): Promise<BootstrapIde
   ] = await Promise.all([
     supabase.from("organizations").select("id,name,type"),
     peopleQuery(),
-    supabase.from("projects").select(PROJECT_COLS).order("created_at", { ascending: false }),
+    projectsQuery(),
     supabase.from("project_members").select("id,project_id,person_id,role,discipline,active"),
     supabase.from("checklist_templates").select("id,discipline,activity_name,point_type,mandatory_attachments,items"),
     supabase.from("invite_codes").select("id,code,project_id,org_id,role,discipline,created_at,expires_at,used_by_email").order("created_at", { ascending: false }),
@@ -295,6 +329,12 @@ export async function fetchBootstrapIdentityFromSupabase(): Promise<BootstrapIde
     location: p.location,
     currency: p.currency,
     projectType: p.project_type ?? "commercial",
+    regionProfile: p.region_profile ?? "india",
+    classificationStandard: p.classification_standard ?? "cpwd_is",
+    commercialMode: p.commercial_mode ?? "boq_sor",
+    taxConfig: p.tax_config ?? { taxType: "GST", ratePct: 18, splitMode: "cgst_sgst", tdsPct: 2 },
+    authorityHoldGating: Boolean(p.authority_hold_gating),
+    marStrictGate: Boolean(p.mar_strict_gate),
     scheduleType: p.schedule_type,
     wbsMode: p.wbs_mode ?? "hybrid",
     startDate: p.start_date,
@@ -602,20 +642,49 @@ export async function syncRfiRecordToSupabase(
       cost_impact_estimate: rev.costImpactEstimate ?? null,
     };
 
-    const { error: err004 } = await supabase
-      .from("rfi_revisions")
-      .upsert(extendedRow004, { onConflict: "rfi_id,revision_no" });
+    const extendedRow005 = {
+      ...extendedRow004,
+      linked_reference: rev.linkedReference ?? null,
+      linked_mar_id: rev.linkedMarId ?? null,
+      authority_hold_status: rev.authorityHoldStatus ?? "Not Required",
+      authority_signed_by: rev.authoritySignedByName ?? null,
+      authority_signed_at: rev.authoritySignedAt ?? null,
+      authority_clearance_ref: rev.authorityClearanceRef ?? null,
+    };
 
-    if (err004) {
-      const { error: err003 } = await supabase
+    const extendedRow006 = {
+      ...extendedRow005,
+      cde_state: rev.cdeState ?? "WIP",
+      suitability_code: rev.suitabilityCode ?? "S1",
+      pin_coords: rev.pinCoords ?? null,
+    };
+
+    const { error: err006 } = await supabase
+      .from("rfi_revisions")
+      .upsert(extendedRow006, { onConflict: "rfi_id,revision_no" });
+
+    if (err006) {
+      const { error: err005 } = await supabase
         .from("rfi_revisions")
-        .upsert(extendedRow003, { onConflict: "rfi_id,revision_no" });
-      if (err003) {
-        const { error: fallbackErr } = await supabase
+        .upsert(extendedRow005, { onConflict: "rfi_id,revision_no" });
+
+      if (err005) {
+        const { error: err004 } = await supabase
           .from("rfi_revisions")
-          .upsert(baseRow, { onConflict: "rfi_id,revision_no" });
-        if (fallbackErr) {
-          console.error("Supabase rfi_revisions upsert error:", fallbackErr.message);
+          .upsert(extendedRow004, { onConflict: "rfi_id,revision_no" });
+
+        if (err004) {
+          const { error: err003 } = await supabase
+            .from("rfi_revisions")
+            .upsert(extendedRow003, { onConflict: "rfi_id,revision_no" });
+          if (err003) {
+            const { error: fallbackErr } = await supabase
+              .from("rfi_revisions")
+              .upsert(baseRow, { onConflict: "rfi_id,revision_no" });
+            if (fallbackErr) {
+              console.error("Supabase rfi_revisions upsert error:", fallbackErr.message);
+            }
+          }
         }
       }
     }

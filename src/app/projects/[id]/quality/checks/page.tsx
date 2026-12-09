@@ -173,6 +173,11 @@ export default function QualityCheckPage({
                         {q.ncrNo}: {q.ncrClosureDate ? `Closed ${q.ncrClosureDate}` : "Open"}
                       </div>
                     )}
+                    {q.extraData?.linkedRfiNumber && (
+                      <div className="text-[10px] font-mono-tabular font-bold text-[#0037B0] mt-0.5">
+                        Source RFI: {String(q.extraData.linkedRfiNumber)}
+                      </div>
+                    )}
                   </td>
                   <td className="py-3 px-3 text-right">
                     {q.ncrNo && !q.ncrClosureDate && (

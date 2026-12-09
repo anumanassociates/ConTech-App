@@ -31,6 +31,8 @@ import {
 } from "@/lib/notifications";
 import { computeRfiSla } from "@/lib/sla";
 import { ModuleKey } from "@/lib/modules/types";
+import { getInspectionTerm, getMarTerm } from "@/lib/global/regions";
+import { resolveDelegatedAuthority } from "@/lib/workflow";
 
 const PRIORITY_STYLES: Record<AlertPriority, string> = {
   High: "bg-[#FFDAD6] text-[#93000A]",
@@ -39,8 +41,8 @@ const PRIORITY_STYLES: Record<AlertPriority, string> = {
 };
 
 export default function MobileProjectHubPage() {
-  const { currentUser, currentOrg } = useAuth();
-  const { projects, projectMembers, ensureProjectLoaded } = useProjectStore();
+  const { currentUser, currentOrg, people } = useAuth();
+  const { projects, projectMembers, delegations, ensureProjectLoaded } = useProjectStore();
   const { rfis } = useRfiStore();
   const {
     safetyRecords,
@@ -50,6 +52,8 @@ export default function MobileProjectHubPage() {
     dprEntries,
     scheduleActivities,
     momMeetings,
+    submittals,
+    permitsNoc,
   } = useSuiteModules();
 
   const allowedProjects = useMemo(
@@ -113,6 +117,8 @@ export default function MobileProjectHubPage() {
         dprEntries,
         scheduleActivities,
         momMeetings,
+        submittals,
+        permitsNoc,
       }),
     [
       currentUser,
@@ -126,8 +132,23 @@ export default function MobileProjectHubPage() {
       dprEntries,
       scheduleActivities,
       momMeetings,
+      submittals,
+      permitsNoc,
     ]
   );
+
+  const delegated = useMemo(
+    () =>
+      resolveDelegatedAuthority({
+        delegations,
+        people,
+        currentUser,
+        projectId: project?.id ?? "",
+      }),
+    [delegations, people, currentUser, project?.id]
+  );
+  const inspTerm = getInspectionTerm(project?.regionProfile);
+  const marTerm = getMarTerm(project?.regionProfile);
 
   const shownAlerts = useMemo(
     () =>
@@ -276,7 +297,7 @@ export default function MobileProjectHubPage() {
                 </div>
                 <div>
                   <div className="font-headline font-bold text-sm text-[#191C1E]">
-                    Inspection Requests (IR)
+                    Inspection Requests ({inspTerm})
                   </div>
                   <div className="text-xs text-[#434655]">
                     Quantity-free Hold/Witness checks &amp; drafts
@@ -308,7 +329,8 @@ export default function MobileProjectHubPage() {
 
             {(currentUser?.role === "qc_lead" ||
               currentUser?.role === "admin" ||
-              currentUser?.role === "pm_qc") && (
+              currentUser?.role === "pm_qc" ||
+              delegated.actingRoles.includes("qc_lead")) && (
               <Link
                 href={`/m/assign?projectId=${project?.id}`}
                 className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4 flex items-center justify-between gap-3"
@@ -352,6 +374,29 @@ export default function MobileProjectHubPage() {
               </div>
               <ChevronRight className="w-4 h-4 text-[#747686]" />
             </Link>
+
+            {enabled.has("submittals") && (
+              <Link
+                href={`/projects/${project?.id}/submittals`}
+                className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-3.5 flex items-center justify-between gap-3"
+              >
+                <div className="text-xs font-bold text-[#191C1E]">
+                  Module 15 · Submittals &amp; {marTerm}
+                </div>
+                <ChevronRight className="w-4 h-4 text-[#747686]" />
+              </Link>
+            )}
+            {enabled.has("permits") && (
+              <Link
+                href={`/projects/${project?.id}/permits`}
+                className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-3.5 flex items-center justify-between gap-3"
+              >
+                <div className="text-xs font-bold text-[#191C1E]">
+                  Module 16 · Statutory Permits &amp; NOC
+                </div>
+                <ChevronRight className="w-4 h-4 text-[#747686]" />
+              </Link>
+            )}
           </div>
         )}
 

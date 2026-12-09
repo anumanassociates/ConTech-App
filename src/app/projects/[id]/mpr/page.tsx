@@ -6,6 +6,7 @@ import { WebShell } from "@/components/WebShell";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { DynamicModuleFields } from "@/components/DynamicModuleFields";
 import { useApp } from "@/lib/store/AppContext";
+import { getCurrencyMeta } from "@/lib/global/currencyAndTax";
 
 export default function MprReportsPage({
   params,
@@ -30,7 +31,7 @@ export default function MprReportsPage({
     );
   }
 
-  const curSymbol = project.currency === "USD" ? "$" : "₹";
+  const curSymbol = getCurrencyMeta(project.currency).symbol;
   const reports = mprReports.filter((m) => m.projectId === id);
   const active = reports.find((r) => r.id === selectedMprId) ?? reports[0];
 

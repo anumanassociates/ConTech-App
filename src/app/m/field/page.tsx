@@ -8,7 +8,9 @@ import {
   CheckCircle2,
   ClipboardList,
   MapPin,
+  Pin,
   ShieldAlert,
+  Truck,
   Users,
 } from "lucide-react";
 import { MobileShell } from "@/components/MobileShell";
@@ -28,7 +30,14 @@ import {
   SitePhotoRecord,
 } from "@/lib/modules/types";
 
-type FieldTab = "photos" | "dpr" | "safety" | "hindrances" | "manpower";
+type FieldTab =
+  | "photos"
+  | "dpr"
+  | "safety"
+  | "hindrances"
+  | "manpower"
+  | "logistics"
+  | "closeout";
 
 const TAB_CONFIG: {
   key: FieldTab;
@@ -41,6 +50,8 @@ const TAB_CONFIG: {
   { key: "safety", label: "Safety", moduleNo: 4, icon: <ShieldAlert className="w-3.5 h-3.5" /> },
   { key: "hindrances", label: "Hindrance", moduleNo: 10, icon: <AlertTriangle className="w-3.5 h-3.5" /> },
   { key: "manpower", label: "Manpower", moduleNo: 11, icon: <Users className="w-3.5 h-3.5" /> },
+  { key: "logistics", label: "Gate Pass", moduleNo: 17, icon: <Truck className="w-3.5 h-3.5" /> },
+  { key: "closeout", label: "Snag", moduleNo: 18, icon: <Pin className="w-3.5 h-3.5" /> },
 ];
 
 function MobileFieldInner() {
@@ -59,11 +70,15 @@ function MobileFieldInner() {
     safetyRecords,
     hindrances,
     manpowerLogs,
+    gatePasses,
+    punchListItems,
     addSitePhoto,
     addDprEntry,
     addSafetyRecord,
     addHindrance,
     addManpowerLog,
+    addGatePass,
+    addPunchListItem,
   } = useApp();
 
   const [tab, setTab] = useState<FieldTab>(
@@ -134,6 +149,19 @@ function MobileFieldInner() {
   const [mpActual, setMpActual] = useState("18");
   const [mpHours, setMpHours] = useState("8");
 
+  // Logistics Gate Pass state (Module 17)
+  const [gpDirection, setGpDirection] = useState<"Inward" | "Outward" | "Returnable">("Inward");
+  const [gpVehicle, setGpVehicle] = useState("");
+  const [gpParty, setGpParty] = useState("");
+  const [gpMaterial, setGpMaterial] = useState("");
+  const [gpQty, setGpQty] = useState("");
+
+  // Mobile Snag / Punch state (Module 18)
+  const [snagTitle, setSnagTitle] = useState("");
+  const [snagSeverity, setSnagSeverity] = useState<"Minor" | "Major" | "Critical">("Major");
+  const [snagTrade, setSnagTrade] = useState("Civil Finishing");
+  const [snagPhotoUrl, setSnagPhotoUrl] = useState("");
+
   if (!project || !currentUser) {
     return (
       <MobileShell title="Field Capture" backHref="/m">
@@ -175,6 +203,17 @@ function MobileFieldInner() {
     });
     setPhotoPreviewUrl(prepared.dataUrl);
     setPhotoStoragePath(prepared.storagePath);
+  };
+
+  const handleSnagPhotoPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const prepared = await prepareSitePhotoMedia({
+      file,
+      projectId,
+      isCloudConnected,
+    });
+    setSnagPhotoUrl(prepared.dataUrl);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -292,6 +331,50 @@ function MobileFieldInner() {
         extraData,
       });
       setSavedBanner(`Logged Manpower for ${mpTrade}`);
+    } else if (tab === "logistics") {
+      const passNo = `GP-${gpDirection === "Inward" ? "IN" : "OUT"}-${String(
+        gatePasses.length + 120
+      )}`;
+      addGatePass({
+        projectId,
+        contractorOrgId: currentOrg?.id,
+        passNo,
+        direction: gpDirection,
+        passDate: todayIso,
+        vehicleNo: gpVehicle.trim() || "TBD",
+        driverName: "Site Carrier",
+        vendorOrParty: gpParty.trim() || "Supplier",
+        materialSummary: gpMaterial.trim() || "Site Material",
+        qtyDescription: gpQty.trim() || "1 Lot",
+        wbsPath: locationLabel,
+        status: "Requested",
+        requestedBy: fullUserName,
+        extraData,
+      });
+      setGpVehicle("");
+      setGpMaterial("");
+      setGpQty("");
+      setSavedBanner(`Submitted Gate Pass ${passNo}`);
+    } else if (tab === "closeout") {
+      const snagNo = `SNAG-${String(punchListItems.length + 30).padStart(3, "0")}`;
+      addPunchListItem({
+        projectId,
+        contractorOrgId: currentOrg?.id,
+        snagNo,
+        title: snagTitle.trim() || `Site snag at ${locationLabel}`,
+        discipline: "Finishing",
+        severity: snagSeverity,
+        wbsPath: locationLabel,
+        locationText: locationLabel,
+        assignedTrade: snagTrade.trim(),
+        status: "Open",
+        raisedBy: fullUserName,
+        beforePhotoUrl: snagPhotoUrl || undefined,
+        extraData,
+      });
+      setSnagTitle("");
+      setSnagPhotoUrl("");
+      setSavedBanner(`Logged Snag ${snagNo}`);
     }
     setExtraData({});
   };
@@ -305,7 +388,7 @@ function MobileFieldInner() {
     >
       <div className="space-y-4">
         {/* Horizontal Module Tabs */}
-        <div className="grid grid-cols-5 gap-1.5">
+        <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
           {TAB_CONFIG.map((item) => (
             <button
               key={item.key}
@@ -716,6 +799,95 @@ function MobileFieldInner() {
             </>
           )}
 
+          {tab === "logistics" && (
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={gpDirection}
+                  onChange={(e) =>
+                    setGpDirection(e.target.value as "Inward" | "Outward" | "Returnable")
+                  }
+                  className="px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs bg-white"
+                >
+                  <option value="Inward">Inward Gate Pass</option>
+                  <option value="Outward">Outward Gate Pass</option>
+                  <option value="Returnable">Returnable</option>
+                </select>
+                <input
+                  required
+                  placeholder="Vehicle No."
+                  value={gpVehicle}
+                  onChange={(e) => setGpVehicle(e.target.value)}
+                  className="px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
+                />
+              </div>
+              <input
+                required
+                placeholder="Vendor / Supplier"
+                value={gpParty}
+                onChange={(e) => setGpParty(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  required
+                  placeholder="Material Summary"
+                  value={gpMaterial}
+                  onChange={(e) => setGpMaterial(e.target.value)}
+                  className="px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
+                />
+                <input
+                  required
+                  placeholder="Qty & Unit"
+                  value={gpQty}
+                  onChange={(e) => setGpQty(e.target.value)}
+                  className="px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
+                />
+              </div>
+            </div>
+          )}
+
+          {tab === "closeout" && (
+            <div className="space-y-2.5">
+              <input
+                required
+                placeholder="Snag / Punch Title"
+                value={snagTitle}
+                onChange={(e) => setSnagTitle(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={snagSeverity}
+                  onChange={(e) =>
+                    setSnagSeverity(e.target.value as "Minor" | "Major" | "Critical")
+                  }
+                  className="px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs bg-white"
+                >
+                  <option value="Critical">Critical</option>
+                  <option value="Major">Major</option>
+                  <option value="Minor">Minor</option>
+                </select>
+                <input
+                  required
+                  placeholder="Assigned Trade"
+                  value={snagTrade}
+                  onChange={(e) => setSnagTrade(e.target.value)}
+                  className="px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
+                />
+              </div>
+              <label className="block text-[11px] font-bold text-[#434655]">
+                Attach Compressed Snag Photo
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleSnagPhotoPick}
+                  className="mt-1 block text-xs"
+                />
+              </label>
+            </div>
+          )}
+
           <DynamicModuleFields
             moduleNo={activeTabDef.moduleNo}
             projectType={pt}
@@ -753,6 +925,14 @@ function MobileFieldInner() {
           <span>
             Manpower:{" "}
             <strong>{manpowerLogs.filter((r) => r.projectId === projectId).length}</strong>
+          </span>
+          <span>
+            Gate Passes:{" "}
+            <strong>{gatePasses.filter((r) => r.projectId === projectId).length}</strong>
+          </span>
+          <span>
+            Snags:{" "}
+            <strong>{punchListItems.filter((r) => r.projectId === projectId).length}</strong>
           </span>
         </div>
       </div>

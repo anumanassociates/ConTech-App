@@ -3,7 +3,7 @@
 import React, { Suspense, use, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { AlertTriangle, Camera, ChevronRight, Plus, Trash2, X } from "lucide-react";
+import { AlertTriangle, ChevronRight, Plus, X } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
 import { PointBadge, SlaBadge, StatusBadge } from "@/components/Badges";
 import { GlossaryTooltip } from "@/components/GlossaryTooltip";
@@ -13,12 +13,23 @@ import {
   WbsSelectionValue,
 } from "@/components/WbsCascadingSelector";
 import { DynamicModuleFields } from "@/components/DynamicModuleFields";
-import { prepareRfiAttachment } from "@/lib/media/uploadMedia";
+import { RfiStagedAttachmentsEditor } from "@/components/RfiStagedAttachmentsEditor";
+import { RfiCrosswalkChecklistSection } from "@/components/RfiCrosswalkChecklistSection";
+import DrawingPinViewer from "@/components/DrawingPinViewer";
 import { useApp } from "@/lib/store/AppContext";
 import { canUserSeeRfi } from "@/lib/workflow";
+import { getInspectionTerm } from "@/lib/global/regions";
 import { computeRfiSla, formatShortDateTime } from "@/lib/sla";
 import { getRfiLocationDisplay } from "@/lib/wbs";
-import { PointType, RfiAttachment, RfiCategory, RfiRecord, RfiType } from "@/lib/types";
+import { DrawingPinCoords } from "@/lib/modules/types";
+import {
+  ChecklistAnswer,
+  PointType,
+  RfiAttachment,
+  RfiCategory,
+  RfiRecord,
+  RfiType,
+} from "@/lib/types";
 
 const IR_TYPES: RfiType[] = ["Inspection", "Material approval"];
 const INFO_TYPES: RfiType[] = ["Technical query", "Drawing clarification", "Change"];
@@ -46,6 +57,8 @@ function ProjectQualityRfiInner({ id }: { id: string }) {
     projectItems,
     hindrances,
     contractsBoq,
+    projectDocuments,
+    rfiModuleLinks,
     currentUser,
     isCloudConnected,
     createOrUpdateDraftRfi,
@@ -88,6 +101,8 @@ function ProjectQualityRfiInner({ id }: { id: string }) {
   const [extraData, setExtraData] = useState<Record<string, string | number | boolean>>({});
   const [workDescription, setWorkDescription] = useState("");
   const [drawingNumber, setDrawingNumber] = useState("STR-TA-L04-102 Rev C");
+  const [pinCoords, setPinCoords] = useState<DrawingPinCoords | undefined>(undefined);
+  const [showPinPicker, setShowPinPicker] = useState(false);
   const [requestedAt, setRequestedAt] = useState(() => {
     const d = new Date(Date.now() + 26 * 3600 * 1000);
     return d.toISOString().slice(0, 16);
@@ -95,6 +110,8 @@ function ProjectQualityRfiInner({ id }: { id: string }) {
   const [declaration, setDeclaration] = useState(true);
   const [resubmissionResponse, setResubmissionResponse] = useState("");
   const [attachments, setAttachments] = useState<RfiAttachment[]>([]);
+  const [templateId, setTemplateId] = useState<string>("");
+  const [checklistAnswers, setChecklistAnswers] = useState<ChecklistAnswer[]>([]);
   const [formErrors, setFormErrors] = useState<string[]>([]);
 
   const projectBoq = useMemo(
@@ -170,6 +187,7 @@ function ProjectQualityRfiInner({ id }: { id: string }) {
     );
   }
 
+  const inspTerm = getInspectionTerm(project.regionProfile);
   const returnedAlerts = scopedRfis.filter((r) => {
     const prev = getPrevDecisionRev(r);
     return r.status === "Draft" && prev?.decision === "Returned";
@@ -199,6 +217,8 @@ function ProjectQualityRfiInner({ id }: { id: string }) {
     setWorkDescription("");
     setResubmissionResponse("");
     setAttachments([]);
+    setTemplateId("");
+    setChecklistAnswers([]);
     setFormErrors([]);
     setShowModal(true);
   };
@@ -249,31 +269,15 @@ function ProjectQualityRfiInner({ id }: { id: string }) {
     setExtraData(rev.extraData ?? {});
     setWorkDescription(rev.workDescription);
     setDrawingNumber(rev.drawingNumber);
+    setPinCoords(rev.pinCoords);
     setRequestedAt(rev.requestedInspectionAt.slice(0, 16));
     setDeclaration(rev.declarationAccepted);
     setResubmissionResponse(rev.resubmissionResponse ?? "");
     setAttachments(rev.attachments ?? []);
+    setTemplateId(rev.templateId ?? "");
+    setChecklistAnswers(rev.checklistAnswers ?? []);
     setFormErrors([]);
     setShowModal(true);
-  };
-
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    const uploader = `${currentUser.firstName} ${currentUser.lastName}`;
-    void Promise.all(
-      Array.from(files).map((file) =>
-        prepareRfiAttachment({
-          file,
-          projectId: id,
-          uploadedBy: uploader,
-          isCloudConnected,
-        })
-      )
-    ).then((uploadedList) => {
-      setAttachments((prev) => [...prev, ...uploadedList]);
-    });
-    e.target.value = "";
   };
 
   const handleSave = (submitNow: boolean) => {
@@ -330,11 +334,12 @@ function ProjectQualityRfiInner({ id }: { id: string }) {
             : subLocation,
         element: element || subLocation || "General",
         discipline: resolvedDiscipline,
-        templateId: `tpl-${resolvedDiscipline.toLowerCase()}`,
+        templateId: templateId || `tpl-${resolvedDiscipline.toLowerCase()}`,
         activityName: resolvedActivityName,
         pointType,
         workDescription,
         drawingNumber,
+        pinCoords,
         requestedInspectionAt: new Date(requestedAt).toISOString(),
         siteContactName: `${currentUser.firstName} ${currentUser.lastName}`,
         siteContactPhone: currentUser.phone,
@@ -342,7 +347,7 @@ function ProjectQualityRfiInner({ id }: { id: string }) {
         declarationAccepted:
           rfiCategory === "Request for Information" ? true : declaration,
         resubmissionResponse,
-        checklistAnswers: [],
+        checklistAnswers,
         attachments,
       },
     });
@@ -414,12 +419,12 @@ function ProjectQualityRfiInner({ id }: { id: string }) {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="font-headline font-bold text-[26px] text-[#191C1E] flex flex-wrap items-center gap-2">
-              <GlossaryTooltip term="IR" label="Inspection Requests (IR)" />
+              <GlossaryTooltip term="IR" label={`Inspection Requests (${inspTerm})`} />
               <span className="text-[#747686] font-normal">&amp;</span>
               <GlossaryTooltip term="RFI" label="Information Requests (RFI)" />
             </h1>
             <p className="text-xs text-[#434655]">
-              Separated quantity-free <strong>Inspection Requests (PRJ-DISC-IR-XXXX)</strong> and BOQ/quantity-aware <strong>Information Requests (PRJ-DISC-RFI-XXXX)</strong> ({visibleRfis.length} visible).
+              Separated quantity-free <strong>Inspection Requests (PRJ-DISC-{inspTerm === "QA Inspection" ? "QAI" : inspTerm}-XXXX)</strong> and BOQ/quantity-aware <strong>Information Requests (PRJ-DISC-RFI-XXXX)</strong> ({visibleRfis.length} visible).
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -439,7 +444,7 @@ function ProjectQualityRfiInner({ id }: { id: string }) {
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] bg-[#0037B0] hover:bg-[#1D4ED8] text-white text-xs font-bold"
             >
               <Plus className="w-4 h-4" />
-              Inspection (IR)
+              Inspection ({inspTerm})
             </button>
             <button
               type="button"
@@ -456,7 +461,7 @@ function ProjectQualityRfiInner({ id }: { id: string }) {
         <div className="flex flex-wrap items-center gap-2 border-b border-[#C4C5D7] pb-3">
           {[
             { key: "all", label: `All (${scopedRfis.length})` },
-            { key: "inspection", label: `Inspection Requests · IR (${irCount})` },
+            { key: "inspection", label: `Inspection Requests · ${inspTerm} (${irCount})` },
             { key: "information", label: `Information Requests · RFI (${infoCount})` },
           ].map((t) => (
             <button
@@ -527,7 +532,7 @@ function ProjectQualityRfiInner({ id }: { id: string }) {
                             : "bg-[#EEF2FF] text-[#0037B0]"
                         }`}
                       >
-                        {isInfo ? "Information RFI" : "Inspection IR"}
+                        {isInfo ? "Information RFI" : `Inspection ${inspTerm}`}
                       </span>
                       {!isInfo && <PointBadge point={rev.pointType} />}
                       {rfi.status === "Draft" && prevRev?.decision ? (
@@ -556,6 +561,16 @@ function ProjectQualityRfiInner({ id }: { id: string }) {
                           Cost/Time Flag
                         </span>
                       )}
+                      {rfiModuleLinks
+                        .filter((l) => l.rfiId === rfi.id)
+                        .map((lnk) => (
+                          <span
+                            key={lnk.id}
+                            className="px-1.5 py-0.5 rounded font-mono-tabular text-[10px] font-bold bg-[#E0E1F4] text-[#0037B0]"
+                          >
+                            {lnk.targetRecordRef}
+                          </span>
+                        ))}
                     </div>
                     <div className="font-headline font-bold text-base text-[#191C1E]">
                       {rev.activityName}
@@ -846,8 +861,37 @@ function ProjectQualityRfiInner({ id }: { id: string }) {
                   onChange={(e) => setDrawingNumber(e.target.value)}
                   className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] font-mono-tabular text-sm"
                 />
+                {projectDocuments.some((d) => d.projectId === id) && (
+                  <div className="mt-1.5 flex items-center justify-between text-[11px]">
+                    <span className="text-[#434655]">
+                      {pinCoords
+                        ? `2D Pin: ${pinCoords.docNo || "DWG"} (${pinCoords.xPct}%, ${pinCoords.yPct}%)`
+                        : "Optional 2D drawing pin"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowPinPicker((v) => !v)}
+                      className="font-bold text-[#0037B0] hover:underline"
+                    >
+                      {showPinPicker ? "Hide 2D Picker" : "Pin on Drawing"}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
+
+            {showPinPicker && (
+              <DrawingPinViewer
+                documents={projectDocuments.filter((d) => d.projectId === id)}
+                pins={[]}
+                selectedCoords={pinCoords}
+                onSelectCoords={(c) => {
+                  setPinCoords(c);
+                  if (c.docNo) setDrawingNumber(c.docNo);
+                }}
+                compact
+              />
+            )}
 
             {activity === "Other" && (
               <div>
@@ -969,74 +1013,31 @@ function ProjectQualityRfiInner({ id }: { id: string }) {
               onChange={setExtraData}
             />
 
-            {/* Mandatory Verification Image Upload */}
-            <div className="p-3.5 rounded-[6px] border border-[#C4C5D7] bg-[#F7F9FB] space-y-2.5">
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="text-xs font-bold text-[#191C1E]">
-                    {rfiCategory === "Request for Information"
-                      ? "Supporting Markup / Photo(s) (Optional)"
-                      : "Site Verification Photo(s) *"}
-                  </div>
-                  <div className="text-[11px] text-[#434655]">
-                    {rfiCategory === "Request for Information"
-                      ? "Attach sketch, marked drawing, or reference photo (auto-compressed)."
-                      : "Mandatory compressed image to verify completed work before QC inspection."}
-                  </div>
-                </div>
-                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#006A63] text-white text-xs font-bold cursor-pointer hover:bg-[#005750]">
-                  <Camera className="w-3.5 h-3.5" />
-                  Upload Image
-                  <input
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    onChange={handleImageUpload}
-                    className="hidden"
-                  />
-                </label>
-              </div>
+            <RfiCrosswalkChecklistSection
+              project={project}
+              wbsNodeId={wbsSel.wbsNodeId ?? ""}
+              discipline={activity === "Other" ? "Other" : activity}
+              isInfoRequest={rfiCategory === "Request for Information"}
+              templateId={templateId}
+              onTemplateChange={(tpl) => {
+                if (tpl) {
+                  setTemplateId(tpl.id);
+                  setPointType(tpl.pointType);
+                }
+              }}
+              checklistAnswers={checklistAnswers}
+              onAnswersChange={setChecklistAnswers}
+            />
 
-              {attachments.length > 0 && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-                  {attachments.map((att) => (
-                    <div
-                      key={att.id}
-                      className="relative rounded-[6px] border border-[#C4C5D7] bg-white p-1.5 space-y-1"
-                    >
-                      {att.dataUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={att.dataUrl}
-                          alt={att.name}
-                          className="w-full h-20 object-cover rounded-[4px]"
-                        />
-                      ) : (
-                        <div className="w-full h-20 bg-[#ECEEF0] rounded-[4px] flex items-center justify-center text-[10px] text-[#434655]">
-                          {att.name}
-                        </div>
-                      )}
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-[10px] truncate text-[#434655]">
-                          {att.name}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setAttachments((prev) =>
-                              prev.filter((a) => a.id !== att.id)
-                            )
-                          }
-                          className="text-[#BA1A1A] hover:opacity-80"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            {/* Staged Verification Evidence Upload */}
+            <RfiStagedAttachmentsEditor
+              projectId={id}
+              uploadedBy={`${currentUser.firstName} ${currentUser.lastName}`}
+              isCloudConnected={isCloudConnected}
+              isInfoRequest={rfiCategory === "Request for Information"}
+              attachments={attachments}
+              onChange={setAttachments}
+            />
 
             {editingRfi && editingRfi.currentRevision > 1 && (
               <div className="p-3 rounded-[6px] bg-[#FEF3C7] border border-[#FCD34D] space-y-1.5">
@@ -1083,7 +1084,7 @@ function ProjectQualityRfiInner({ id }: { id: string }) {
                   onClick={() => handleSave(true)}
                   className="px-4 py-2 rounded-[6px] bg-[#0037B0] hover:bg-[#1D4ED8] text-white text-xs font-bold"
                 >
-                  {rfiCategory === "Request for Information" ? "Submit RFI" : "Submit IR"}
+                  {rfiCategory === "Request for Information" ? "Submit RFI" : `Submit ${inspTerm}`}
                 </button>
               </div>
             </div>

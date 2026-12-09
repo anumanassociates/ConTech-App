@@ -15,20 +15,25 @@ import {
   ChevronLeft,
   ClipboardCheck,
   ClipboardList,
+  FileBadge,
   FileSpreadsheet,
   FileText,
   FolderKanban,
+  FolderTree,
   HardHat,
   Home,
   Layers,
   LayoutDashboard,
   LogOut,
   MessageSquareText,
+  PackageCheck,
   ReceiptIndianRupee,
   ScrollText,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   Smartphone,
+  Truck,
   UserCheck,
   Users,
 } from "lucide-react";
@@ -39,6 +44,7 @@ import {
   useSuiteModules,
 } from "@/lib/store/AppContext";
 import { MODULE_DEFINITIONS, ModuleKey, PROJECT_TYPE_LABELS } from "@/lib/modules/types";
+import { getInspectionTerm, getMarTerm } from "@/lib/global/regions";
 import { AlertPriority, buildCompositeNotificationsAndTasks } from "@/lib/notifications";
 import { GlossaryDrawer } from "./GlossaryTooltip";
 
@@ -76,6 +82,14 @@ export function WebShell({
     dprEntries,
     scheduleActivities,
     momMeetings,
+    submittals,
+    permitsNoc,
+    contractsBoq,
+    projectMail,
+    changeEvents,
+    gatePasses,
+    punchListItems,
+    handoverRecords,
   } = useSuiteModules();
 
   const [showSwitcher, setShowSwitcher] = useState(false);
@@ -145,6 +159,14 @@ export function WebShell({
         dprEntries,
         scheduleActivities,
         momMeetings,
+        submittals,
+        permitsNoc,
+        contractsBoq,
+        projectMail,
+        changeEvents,
+        gatePasses,
+        punchListItems,
+        handoverRecords,
       }),
     [
       currentUser,
@@ -158,6 +180,14 @@ export function WebShell({
       dprEntries,
       scheduleActivities,
       momMeetings,
+      submittals,
+      permitsNoc,
+      contractsBoq,
+      projectMail,
+      changeEvents,
+      gatePasses,
+      punchListItems,
+      handoverRecords,
     ]
   );
 
@@ -505,17 +535,30 @@ export function WebShell({
                 </Link>
 
                 {!isSingleModule && (
-                  <Link
-                    href={`/projects/${project.id}/site-data`}
-                    className={`flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-sm font-bold ${
-                      pathname.endsWith("/site-data")
-                        ? "bg-[#E0E1F4] text-[#0037B0]"
-                        : "text-[#434655] hover:bg-[#F2F4F6]"
-                    }`}
-                  >
-                    <FolderKanban className="w-4 h-4" />
-                    Site Data ({activeModules.length} Modules)
-                  </Link>
+                  <>
+                    <Link
+                      href={`/projects/${project.id}/workflows`}
+                      className={`flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-sm font-bold ${
+                        pathname.includes("/workflows")
+                          ? "bg-[#E0E1F4] text-[#0037B0]"
+                          : "text-[#434655] hover:bg-[#F2F4F6]"
+                      }`}
+                    >
+                      <FolderTree className="w-4 h-4" />
+                      Workflows (00–10)
+                    </Link>
+                    <Link
+                      href={`/projects/${project.id}/site-data`}
+                      className={`flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-sm font-bold ${
+                        pathname.endsWith("/site-data")
+                          ? "bg-[#E0E1F4] text-[#0037B0]"
+                          : "text-[#434655] hover:bg-[#F2F4F6]"
+                      }`}
+                    >
+                      <FolderKanban className="w-4 h-4" />
+                      Site Data ({activeModules.length} Modules)
+                    </Link>
+                  </>
                 )}
 
                 <div className="pt-1 space-y-0.5">
@@ -543,7 +586,9 @@ export function WebShell({
                         }`}
                       >
                         <Building2 className="w-3.5 h-3.5" />
-                        {isSingleModule ? "Inspection Requests (IR)" : "1a. Inspection (IR)"}
+                        {isSingleModule
+                          ? `Inspection Requests (${getInspectionTerm(project.regionProfile)})`
+                          : `1a. Inspection (${getInspectionTerm(project.regionProfile)})`}
                       </Link>
                       <Link
                         href={`/projects/${project.id}/quality/rfi?cat=information`}
@@ -576,6 +621,22 @@ export function WebShell({
                         </Link>
                       )}
                     </>
+                  )}
+
+                  {enabledSet.has("submittals") && (
+                    <Link
+                      href={`/projects/${project.id}/submittals`}
+                      className={`flex items-center gap-2 ${
+                        isSingleModule ? "px-3 py-2 text-sm" : "pl-6 pr-3 py-1.5 text-xs"
+                      } rounded-[6px] font-bold ${
+                        pathname.includes("/submittals")
+                          ? "bg-[#E0E1F4] text-[#0037B0]"
+                          : "text-[#434655] hover:bg-[#F2F4F6]"
+                      }`}
+                    >
+                      <PackageCheck className="w-3.5 h-3.5" />
+                      {isSingleModule ? `${getMarTerm(project.regionProfile)} / Submittals` : `15. Submittals (${getMarTerm(project.regionProfile)})`}
+                    </Link>
                   )}
 
                   {enabledSet.has("photos") && (
@@ -645,7 +706,8 @@ export function WebShell({
                   {!isSingleModule &&
                     (enabledSet.has("dpr") ||
                       enabledSet.has("hindrances") ||
-                      enabledSet.has("manpower")) && (
+                      enabledSet.has("manpower") ||
+                      enabledSet.has("logistics")) && (
                       <div className="px-3 pt-2 text-[10px] font-bold uppercase tracking-wider text-[#747686]">
                         Daily &amp; Logs
                       </div>
@@ -696,6 +758,22 @@ export function WebShell({
                     >
                       <Users className="w-3.5 h-3.5" />
                       {isSingleModule ? "Manpower Report" : "11. Manpower Report"}
+                    </Link>
+                  )}
+
+                  {enabledSet.has("logistics") && (
+                    <Link
+                      href={`/projects/${project.id}/logistics`}
+                      className={`flex items-center gap-2 ${
+                        isSingleModule ? "px-3 py-2 text-sm" : "pl-6 pr-3 py-1.5 text-xs"
+                      } rounded-[6px] font-bold ${
+                        pathname.includes("/logistics")
+                          ? "bg-[#E0E1F4] text-[#0037B0]"
+                          : "text-[#434655] hover:bg-[#F2F4F6]"
+                      }`}
+                    >
+                      <Truck className="w-3.5 h-3.5" />
+                      {isSingleModule ? "Logistics & Gate Pass" : "17. Logistics & Gate Pass"}
                     </Link>
                   )}
 
@@ -757,11 +835,30 @@ export function WebShell({
                   )}
 
                   {!isSingleModule &&
-                    (enabledSet.has("mpr") || enabledSet.has("mom")) && (
+                    (enabledSet.has("mpr") ||
+                      enabledSet.has("mom") ||
+                      enabledSet.has("permits") ||
+                      enabledSet.has("closeout")) && (
                       <div className="px-3 pt-2 text-[10px] font-bold uppercase tracking-wider text-[#747686]">
                         Governance
                       </div>
                     )}
+
+                  {enabledSet.has("permits") && (
+                    <Link
+                      href={`/projects/${project.id}/permits`}
+                      className={`flex items-center gap-2 ${
+                        isSingleModule ? "px-3 py-2 text-sm" : "pl-6 pr-3 py-1.5 text-xs"
+                      } rounded-[6px] font-bold ${
+                        pathname.includes("/permits")
+                          ? "bg-[#E0E1F4] text-[#0037B0]"
+                          : "text-[#434655] hover:bg-[#F2F4F6]"
+                      }`}
+                    >
+                      <FileBadge className="w-3.5 h-3.5" />
+                      {isSingleModule ? "Permits & NOC" : "16. Permits & NOC"}
+                    </Link>
+                  )}
 
                   {enabledSet.has("mpr") && (
                     <Link
@@ -794,6 +891,22 @@ export function WebShell({
                       {isSingleModule ? "MOM" : "13. MOM"}
                     </Link>
                   )}
+
+                  {enabledSet.has("closeout") && (
+                    <Link
+                      href={`/projects/${project.id}/closeout`}
+                      className={`flex items-center gap-2 ${
+                        isSingleModule ? "px-3 py-2 text-sm" : "pl-6 pr-3 py-1.5 text-xs"
+                      } rounded-[6px] font-bold ${
+                        pathname.includes("/closeout")
+                          ? "bg-[#E0E1F4] text-[#0037B0]"
+                          : "text-[#434655] hover:bg-[#F2F4F6]"
+                      }`}
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      {isSingleModule ? "Commissioning & Handover" : "18. Cx, Snag & Handover"}
+                    </Link>
+                  )}
                 </div>
 
                 {enabledSet.has("dashboards") && (
@@ -810,7 +923,7 @@ export function WebShell({
                   </Link>
                 )}
 
-                {currentUser?.role === "qc_lead" && (
+                {(currentUser?.role === "qc_lead" || currentUser?.role === "pm_qc") && (
                   <button
                     type="button"
                     onClick={() => setShowDelegateModal(true)}

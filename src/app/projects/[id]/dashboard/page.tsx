@@ -7,7 +7,13 @@ import { useApp } from "@/lib/store/AppContext";
 import { computeRfiSla } from "@/lib/sla";
 import { canUserSeeModuleRecord, canUserSeeRfi } from "@/lib/workflow";
 import { getProjectWbsStats, getRfiRollupBucket } from "@/lib/wbs";
-import { computeExecutiveDashboardMetrics } from "@/lib/modules/calculations";
+import {
+  computeCloseoutReadiness,
+  computeExecutiveDashboardMetrics,
+  computeLpsConstraints,
+} from "@/lib/modules/calculations";
+import { buildCrossModuleWbsHealthMatrix } from "@/lib/modules/suiteHooks";
+import { formatMoney } from "@/lib/global/currencyAndTax";
 import { useModuleFieldCatalog } from "@/lib/modules/catalogLoader";
 import { PROJECT_TYPE_LABELS, ProjectType } from "@/lib/modules/types";
 
@@ -39,6 +45,13 @@ export default function ProjectDashboardPage({
     momMeetings,
     dprEntries,
     mprReports,
+    submittals,
+    permitsNoc,
+    changeEvents,
+    gatePasses,
+    projectAssets,
+    punchListItems,
+    handoverRecords,
   } = useApp();
   const [rollupDepth, setRollupDepth] = useState<1 | 2 | "leaf">(1);
   const defaultRoleView: "PMC" | "Contractor" | "Client" =
@@ -121,6 +134,27 @@ export default function ProjectDashboardPage({
     schedule: projectSchedule,
     moms: projectMoms,
   });
+  const closeoutHealth = computeCloseoutReadiness({
+    assets: filterScoped(projectAssets),
+    punchItems: filterScoped(punchListItems),
+    handoverRecords: handoverRecords.filter((h) => h.projectId === id),
+    changeEvents: filterScoped(changeEvents),
+    gatePasses: filterScoped(gatePasses),
+  });
+  const lpsStats = computeLpsConstraints({
+    activities: projectSchedule,
+    rfis: rfis.filter((r) => r.projectId === id),
+    submittals: submittals.filter((s) => s.projectId === id),
+    permitsNoc: permitsNoc.filter((p) => p.projectId === id),
+  });
+  const cdePublishedPct =
+    projectDocs.length > 0
+      ? Math.round(
+          (projectDocs.filter((d) => (d.cdeState ?? "WIP") === "Published").length /
+            projectDocs.length) *
+            100
+        )
+      : 0;
   const totalDprQty = projectDprs.reduce((s, d) => s + (d.qtyToday || 0), 0);
   const totalHindranceDays = projectHindrances.reduce(
     (s, h) => s + (h.daysLost || 0),
@@ -166,7 +200,7 @@ export default function ProjectDashboardPage({
       return `${metrics.testPassRate}% pass (${projectChecks.length} checks)`;
     }
     if (k.includes("cost") || k.includes("budget") || k.includes("billing")) {
-      return `${formatInrCompact(metrics.totalBilled)} / ${formatInrCompact(metrics.totalContractValue)}`;
+      return `${formatMoney(metrics.totalBilled, project.currency, true)} / ${formatMoney(metrics.totalContractValue, project.currency, true)}`;
     }
     if (k.includes("delay") || k.includes("hindrance") || k.includes("row")) {
       return `${totalHindranceDays} days lost (${projectHindrances.filter((h) => h.status !== "Resolved").length} open)`;
@@ -179,6 +213,21 @@ export default function ProjectDashboardPage({
     }
     return fallback;
   };
+
+  const formatProjectMoney = (amount: number) =>
+    formatMoney(amount, project.currency, true);
+
+  const wbsHealthMatrix = buildCrossModuleWbsHealthMatrix({
+    projectId: id,
+    wbsNodes,
+    rfis,
+    qualityChecks: projectChecks,
+    hindrances: projectHindrances,
+    dprEntries: projectDprs,
+    submittals: submittals.filter((s) => s.projectId === id),
+    permitsNoc: permitsNoc.filter((p) => p.projectId === id),
+    slaConfig: project.slaConfig,
+  });
 
   const scoped = rfis.filter(
     (r) => r.projectId === id && canUserSeeRfi(r, currentUser, currentUser.role)
@@ -358,6 +407,40 @@ export default function ProjectDashboardPage({
           }
         />
 
+        {/* Composite Lifecycle Health Strip (CDE, PCOs, LPS, Logistics & Closeout) */}
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          <div className="bg-white border border-[#C4C5D7] rounded-[8px] p-3">
+            <div className="text-[10px] font-bold uppercase text-[#434655]">CDE Published (A1–A4)</div>
+            <div className="font-mono-tabular text-lg font-bold text-[#15803D] mt-0.5">
+              {cdePublishedPct}%
+            </div>
+          </div>
+          <div className="bg-white border border-[#C4C5D7] rounded-[8px] p-3">
+            <div className="text-[10px] font-bold uppercase text-[#434655]">Open PCO / VO Exposure</div>
+            <div className="font-mono-tabular text-lg font-bold text-[#B45309] mt-0.5">
+              {formatProjectMoney(closeoutHealth.pendingChangeExposure)}
+            </div>
+          </div>
+          <div className="bg-white border border-[#C4C5D7] rounded-[8px] p-3">
+            <div className="text-[10px] font-bold uppercase text-[#434655]">LPS Constraints / PPC</div>
+            <div className="font-mono-tabular text-lg font-bold text-[#0037B0] mt-0.5">
+              {lpsStats.blockedCount} blocked · {lpsStats.ppcPct}%
+            </div>
+          </div>
+          <div className="bg-white border border-[#C4C5D7] rounded-[8px] p-3">
+            <div className="text-[10px] font-bold uppercase text-[#434655]">Pending Gate Passes</div>
+            <div className="font-mono-tabular text-lg font-bold text-[#191C1E] mt-0.5">
+              {closeoutHealth.pendingGatePasses} passes
+            </div>
+          </div>
+          <div className="bg-white border border-[#C4C5D7] rounded-[8px] p-3">
+            <div className="text-[10px] font-bold uppercase text-[#434655]">Cx % &amp; Open Snags</div>
+            <div className="font-mono-tabular text-lg font-bold text-[#006A63] mt-0.5">
+              {closeoutHealth.cxCompletionPct}% · {closeoutHealth.openSnags} snags
+            </div>
+          </div>
+        </div>
+
         {/* Executive Portfolio KPIs */}
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
           <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4">
@@ -388,7 +471,7 @@ export default function ProjectDashboardPage({
               {metrics.cpi.toFixed(2)}
             </div>
             <div className="text-[11px] text-[#747686] mt-1">
-              Billed {formatInrCompact(metrics.totalBilled)}
+              Billed {formatProjectMoney(metrics.totalBilled)}
             </div>
           </div>
 
@@ -486,19 +569,19 @@ export default function ProjectDashboardPage({
               <div className="p-3 rounded-[6px] bg-[#F7F9FB] border border-[#ECEEF0]">
                 <div className="text-[11px] text-[#747686]">Contract Value</div>
                 <div className="font-mono-tabular font-bold text-sm text-[#191C1E] mt-1">
-                  {formatInrCompact(metrics.totalContractValue)}
+                  {formatProjectMoney(metrics.totalContractValue)}
                 </div>
               </div>
               <div className="p-3 rounded-[6px] bg-[#EEF2FF] border border-[#C7D2FE]">
                 <div className="text-[11px] text-[#434655]">Total Billed</div>
                 <div className="font-mono-tabular font-bold text-sm text-[#0037B0] mt-1">
-                  {formatInrCompact(metrics.totalBilled)}
+                  {formatProjectMoney(metrics.totalBilled)}
                 </div>
               </div>
               <div className="p-3 rounded-[6px] bg-[#DCFCE7] border border-[#BBF7D0]">
                 <div className="text-[11px] text-[#14532D]">Total Paid Net</div>
                 <div className="font-mono-tabular font-bold text-sm text-[#15803D] mt-1">
-                  {formatInrCompact(metrics.totalPaid)}
+                  {formatProjectMoney(metrics.totalPaid)}
                 </div>
               </div>
             </div>
@@ -945,6 +1028,58 @@ export default function ProjectDashboardPage({
               </div>
             )}
           </div>
+        </div>
+
+        {/* Consolidated PRD + V3.1 Cross-Module WBS Health Matrix */}
+        <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-5 space-y-3">
+          <div>
+            <h2 className="font-headline font-bold text-base text-[#191C1E]">
+              Cross-Module WBS Health Matrix
+            </h2>
+            <p className="text-xs text-[#434655]">
+              Unified suite roll-up across WBS branches: Inspections, First-Time Pass %, Open NCRs, DPR Verified, Hindrance Days, MAR Blockers &amp; Critical Permits.
+            </p>
+          </div>
+          {wbsHealthMatrix.length === 0 ? (
+            <div className="text-xs text-[#747686]">No WBS nodes mapped yet.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-[#F2F4F6] border-b border-[#C4C5D7] text-[#434655] font-bold">
+                    <th className="py-2 px-3">WBS Branch</th>
+                    <th className="py-2 px-3">RFIs / IRs</th>
+                    <th className="py-2 px-3">Approved</th>
+                    <th className="py-2 px-3">R1 Pass %</th>
+                    <th className="py-2 px-3">SLA Breach</th>
+                    <th className="py-2 px-3">Open NCRs</th>
+                    <th className="py-2 px-3">Hindrance Days</th>
+                    <th className="py-2 px-3">Pending MARs</th>
+                    <th className="py-2 px-3">Critical Permits</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#ECEEF0] font-mono-tabular">
+                  {wbsHealthMatrix.map((row) => (
+                    <tr key={row.wbsNodeId} className="hover:bg-[#F7F9FB]">
+                      <td className="py-2.5 px-3 font-sans font-bold text-[#191C1E]">
+                        {row.wbsLabel}
+                      </td>
+                      <td className="py-2.5 px-3">{row.rfiCount}</td>
+                      <td className="py-2.5 px-3 text-[#15803D] font-bold">{row.approvedCount}</td>
+                      <td className="py-2.5 px-3">{row.firstTimePassPct}%</td>
+                      <td className="py-2.5 px-3 text-[#BA1A1A] font-bold">{row.slaBreaches}</td>
+                      <td className="py-2.5 px-3 text-[#BA1A1A] font-bold">{row.openNcrCount}</td>
+                      <td className="py-2.5 px-3 text-[#B45309]">{row.hindranceDaysLost}d</td>
+                      <td className="py-2.5 px-3">{row.pendingMarCount}</td>
+                      <td className="py-2.5 px-3 text-[#93000A] font-bold">
+                        {row.openCriticalPermits}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </div>
     </WebShell>

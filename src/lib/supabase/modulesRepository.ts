@@ -1,20 +1,39 @@
 import {
+  ByolClauseAnchor,
+  ChangeEventRecord,
+  ClassificationCrosswalkRule,
+  ClassificationNode,
   ContractBoqItem,
   DprEntryRecord,
+  GatePassRecord,
   HindranceRecord,
   IpcBillRecord,
+  JurisdictionalCodeClause,
   ManpowerLogRecord,
   ModuleKey,
   MomMeetingRecord,
   MprReportRecord,
+  OrgByolDocument,
+  PermitNocRecord,
+  ProjectAssetRecord,
   ProjectDocumentRecord,
+  ProjectHandoverRecord,
   ProjectItemRecord,
+  ProjectMailRecord,
+  ProjectStageGateRecord,
+  PunchListItemRecord,
   QualityCheckRecord,
+  RfiModuleLink,
   SafetyRecord,
   ScheduleActivityRecord,
+  SiteInventoryRecord,
   SitePhotoRecord,
+  SubmittalMarRecord,
+  WbsClassificationMap,
 } from "../modules/types";
 import { getSupabaseClient } from "./client";
+import { SEED_CLASSIFICATION_NODES } from "../global/classifications";
+import { SEED_CODE_CLAUSES, SEED_CROSSWALK_RULES } from "../global/codesCatalog";
 
 export interface SuiteModuleData {
   projectItems: ProjectItemRecord[];
@@ -30,6 +49,23 @@ export interface SuiteModuleData {
   manpowerLogs: ManpowerLogRecord[];
   scheduleActivities: ScheduleActivityRecord[];
   momMeetings: MomMeetingRecord[];
+  classificationNodes: ClassificationNode[];
+  wbsClassificationMaps: WbsClassificationMap[];
+  codeClauses: JurisdictionalCodeClause[];
+  crosswalkRules: ClassificationCrosswalkRule[];
+  submittals: SubmittalMarRecord[];
+  permitsNoc: PermitNocRecord[];
+  byolDocuments: OrgByolDocument[];
+  byolClauseAnchors: ByolClauseAnchor[];
+  rfiModuleLinks: RfiModuleLink[];
+  stageGates: ProjectStageGateRecord[];
+  projectMail: ProjectMailRecord[];
+  changeEvents: ChangeEventRecord[];
+  gatePasses: GatePassRecord[];
+  inventoryLedger: SiteInventoryRecord[];
+  projectAssets: ProjectAssetRecord[];
+  punchListItems: PunchListItemRecord[];
+  handoverRecords: ProjectHandoverRecord[];
 }
 
 export const EMPTY_SUITE_MODULE_DATA: SuiteModuleData = {
@@ -46,6 +82,23 @@ export const EMPTY_SUITE_MODULE_DATA: SuiteModuleData = {
   manpowerLogs: [],
   scheduleActivities: [],
   momMeetings: [],
+  classificationNodes: [...SEED_CLASSIFICATION_NODES],
+  wbsClassificationMaps: [],
+  codeClauses: [...SEED_CODE_CLAUSES],
+  crosswalkRules: [...SEED_CROSSWALK_RULES],
+  submittals: [],
+  permitsNoc: [],
+  byolDocuments: [],
+  byolClauseAnchors: [],
+  rfiModuleLinks: [],
+  stageGates: [],
+  projectMail: [],
+  changeEvents: [],
+  gatePasses: [],
+  inventoryLedger: [],
+  projectAssets: [],
+  punchListItems: [],
+  handoverRecords: [],
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -113,6 +166,11 @@ function mapDocumentRow(r: RawRow): ProjectDocumentRecord {
     linkedRfiNumber: r.linked_rfi_number ?? undefined,
     accessPermission: r.access_permission ?? "Contractor",
     fileName: r.file_name ?? undefined,
+    fileStoragePath: r.file_storage_path ?? undefined,
+    fileMimeType: r.file_mime_type ?? undefined,
+    fileUrl: r.file_url ?? undefined,
+    cdeState: r.cde_state ?? "WIP",
+    suitabilityCode: r.suitability_code ?? "S0",
     extraData: r.extra_data ?? {},
   };
 }
@@ -145,6 +203,10 @@ function mapSafetyRow(r: RawRow): SafetyRecord {
     inductionSummary: r.induction_summary ?? undefined,
     equipmentFitnessSummary: r.equipment_fitness_summary ?? undefined,
     emergencyDrillSummary: r.emergency_drill_summary ?? undefined,
+    safetyCategory: r.safety_category ?? "inspection",
+    lotoTagNo: r.loto_tag_no ?? undefined,
+    swpppMetric: r.swppp_metric ?? undefined,
+    pinCoords: r.pin_coords ?? undefined,
     extraData: r.extra_data ?? {},
   };
 }
@@ -181,6 +243,8 @@ function mapContractBoqRow(r: RawRow): ContractBoqItem {
     ldClause: r.ld_clause ?? undefined,
     subcontractorSummary: r.subcontractor_summary ?? undefined,
     eotSummary: r.eot_summary ?? undefined,
+    coiExpiryDate: r.coi_expiry_date ?? undefined,
+    bondExpiryDate: r.bond_expiry_date ?? undefined,
     extraData: r.extra_data ?? {},
   };
 }
@@ -243,6 +307,8 @@ function mapIpcRow(r: RawRow): IpcBillRecord {
     utrNumber: r.utr_number ?? undefined,
     cumulativeBilledPct: Number(r.cumulative_billed_pct ?? 0),
     status: r.status ?? "Draft",
+    lienWaiverStatus: r.lien_waiver_status ?? "Not Required",
+    retentionReleaseStage: r.retention_release_stage ?? "Held",
     extraData: r.extra_data ?? {},
   };
 }
@@ -331,6 +397,9 @@ function mapHindranceRow(r: RawRow): HindranceRecord {
     nextFollowupDate: r.next_followup_date ?? undefined,
     status: r.status ?? "Open",
     linkedLetterRef: r.linked_letter_ref ?? undefined,
+    fidicNoticeDueAt: r.fidic_notice_due_at ?? undefined,
+    fidicNoticeSubmitted: Boolean(r.fidic_notice_submitted),
+    fidicNoticeRef: r.fidic_notice_ref ?? undefined,
     extraData: r.extra_data ?? {},
   };
 }
@@ -384,6 +453,8 @@ function mapScheduleRow(r: RawRow): ScheduleActivityRecord {
     resourceLoading: r.resource_loading ?? undefined,
     revisedVersion: r.revised_version ?? undefined,
     workingCalendar: r.working_calendar ?? undefined,
+    lpsStatus: r.lps_status ?? "Lookahead",
+    ppcCompleted: r.ppc_completed != null ? Boolean(r.ppc_completed) : undefined,
     extraData: r.extra_data ?? {},
   };
 }
@@ -417,6 +488,346 @@ const SITE_PHOTO_LIST_COLS_004 =
 const SITE_PHOTO_LIST_COLS_FALLBACK =
   "id,project_id,contractor_org_id,photo_code,captured_at,gps_lat,gps_lng,location_text,wbs_node_id,wbs_path,stage,category,caption,taken_by,linked_record_type,linked_record_ref,is_video,extra_data";
 
+function mapSubmittalRow(r: RawRow): SubmittalMarRecord {
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    contractorOrgId: r.contractor_org_id ?? undefined,
+    wbsNodeId: r.wbs_node_id ?? undefined,
+    wbsPath: r.wbs_path ?? undefined,
+    classificationNodeId: r.classification_node_id ?? undefined,
+    submittalNumber: r.submittal_number,
+    revision: Number(r.revision ?? 1),
+    category: r.category ?? "MAR",
+    discipline: r.discipline ?? "Civil",
+    title: r.title ?? "",
+    manufacturerName: r.manufacturer_name ?? undefined,
+    countryOfOrigin: r.country_of_origin ?? undefined,
+    certificateType: r.certificate_type ?? undefined,
+    certificateNumber: r.certificate_number ?? undefined,
+    certificateExpiry: r.certificate_expiry ?? undefined,
+    status: r.status ?? "Draft",
+    reviewDueDate: r.review_due_date ?? undefined,
+    reviewedBy: r.reviewed_by ?? undefined,
+    reviewedAt: r.reviewed_at ?? undefined,
+    reviewRemarks: r.review_remarks ?? undefined,
+    attachments: Array.isArray(r.attachments) ? r.attachments : [],
+    createdBy: r.created_by ?? "",
+    createdAt: r.created_at ?? new Date().toISOString(),
+    cdeState: r.cde_state ?? "WIP",
+    suitabilityCode: r.suitability_code ?? "S2",
+    extraData: r.extra_data ?? {},
+  };
+}
+
+function mapPermitRow(r: RawRow): PermitNocRecord {
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    contractorOrgId: r.contractor_org_id ?? undefined,
+    wbsNodeId: r.wbs_node_id ?? undefined,
+    wbsPath: r.wbs_path ?? undefined,
+    permitCode: r.permit_code ?? "",
+    authorityName: r.authority_name ?? "",
+    permitTitle: r.permit_title ?? "",
+    applicationRef: r.application_ref ?? undefined,
+    submittedDate: r.submitted_date ?? undefined,
+    targetApprovalDate: r.target_approval_date ?? undefined,
+    approvedDate: r.approved_date ?? undefined,
+    expiryDate: r.expiry_date ?? undefined,
+    isCriticalPath: Boolean(r.is_critical_path),
+    status: r.status ?? "Not Started",
+    remarks: r.remarks ?? undefined,
+    attachments: Array.isArray(r.attachments) ? r.attachments : [],
+    createdAt: r.created_at ?? new Date().toISOString(),
+    extraData: r.extra_data ?? {},
+  };
+}
+
+function mapRfiModuleLinkRow(r: RawRow): RfiModuleLink {
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    contractorOrgId: r.contractor_org_id ?? undefined,
+    rfiId: r.rfi_id,
+    rfiRevisionNo: Number(r.rfi_revision_no ?? 1),
+    rfiNumber: r.rfi_number ?? "",
+    wbsNodeId: r.wbs_node_id ?? undefined,
+    discipline: r.discipline ?? "Civil",
+    targetModule: r.target_module,
+    targetRecordId: r.target_record_id,
+    targetRecordRef: r.target_record_ref,
+    linkReason: r.link_reason ?? "",
+    createdBy: r.created_by ?? "",
+    createdAt: r.created_at ?? new Date().toISOString(),
+  };
+}
+
+function mapStageGateRow(r: RawRow): ProjectStageGateRecord {
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    contractorOrgId: r.contractor_org_id ?? undefined,
+    stageNo: Number(r.stage_no ?? 0),
+    stageName: r.stage_name ?? "",
+    gateStatus: r.gate_status ?? "Not Started",
+    leadReviewer: r.lead_reviewer ?? undefined,
+    signedOffBy: r.signed_off_by ?? undefined,
+    signedOffAt: r.signed_off_at ?? undefined,
+    deliverablesSummary: r.deliverables_summary ?? "",
+    riskNotes: r.risk_notes ?? undefined,
+    extraData: r.extra_data ?? {},
+  };
+}
+
+function mapProjectMailRow(r: RawRow): ProjectMailRecord {
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    contractorOrgId: r.contractor_org_id ?? undefined,
+    mailNo: r.mail_no ?? "",
+    mailType: r.mail_type ?? "General Letter",
+    subject: r.subject ?? "",
+    senderOrg: r.sender_org ?? "",
+    recipientOrg: r.recipient_org ?? "",
+    sentDate: r.sent_date,
+    responseDueDate: r.response_due_date ?? undefined,
+    respondedAt: r.responded_at ?? undefined,
+    status: r.status ?? "Open",
+    linkedWbsPath: r.linked_wbs_path ?? undefined,
+    bodySummary: r.body_summary ?? "",
+    responseSummary: r.response_summary ?? undefined,
+    cdeState: r.cde_state ?? "Shared",
+    extraData: r.extra_data ?? {},
+  };
+}
+
+function mapChangeEventRow(r: RawRow): ChangeEventRecord {
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    contractorOrgId: r.contractor_org_id ?? undefined,
+    changeNo: r.change_no ?? "",
+    eventType: r.event_type ?? "PCO",
+    title: r.title ?? "",
+    wbsPath: r.wbs_path ?? undefined,
+    linkedRfiId: r.linked_rfi_id ?? undefined,
+    linkedHindranceId: r.linked_hindrance_id ?? undefined,
+    boqItemId: r.boq_item_id ?? undefined,
+    boqItemRef: r.boq_item_ref ?? undefined,
+    qtyDelta: Number(r.qty_delta ?? 0),
+    unit: r.unit ?? "LS",
+    rate: Number(r.rate ?? 0),
+    costDelta: Number(r.cost_delta ?? 0),
+    timeImpactDays: Number(r.time_impact_days ?? 0),
+    status: r.status ?? "Potential",
+    raisedBy: r.raised_by ?? "",
+    raisedDate: r.raised_date,
+    executedDate: r.executed_date ?? undefined,
+    justification: r.justification ?? "",
+    cdeState: r.cde_state ?? "WIP",
+    extraData: r.extra_data ?? {},
+  };
+}
+
+function mapGatePassRow(r: RawRow): GatePassRecord {
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    contractorOrgId: r.contractor_org_id ?? undefined,
+    passNo: r.pass_no ?? "",
+    direction: r.direction ?? "Inward",
+    passDate: r.pass_date,
+    vehicleNo: r.vehicle_no ?? "",
+    driverName: r.driver_name ?? "",
+    vendorOrParty: r.vendor_or_party ?? "",
+    materialSummary: r.material_summary ?? "",
+    qtyDescription: r.qty_description ?? "",
+    wbsPath: r.wbs_path ?? undefined,
+    poOrChallanNo: r.po_or_challan_no ?? undefined,
+    status: r.status ?? "Requested",
+    requestedBy: r.requested_by ?? "",
+    approvedBy: r.approved_by ?? undefined,
+    securityGuardName: r.security_guard_name ?? undefined,
+    clearedAt: r.cleared_at ?? undefined,
+    photoDataUrl: r.photo_data_url ?? undefined,
+    extraData: r.extra_data ?? {},
+  };
+}
+
+function mapInventoryRow(r: RawRow): SiteInventoryRecord {
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    contractorOrgId: r.contractor_org_id ?? undefined,
+    txnNo: r.txn_no ?? "",
+    txnType: r.txn_type ?? "GRN",
+    txnDate: r.txn_date,
+    itemCode: r.item_code ?? "",
+    itemName: r.item_name ?? "",
+    unit: r.unit ?? "Nos",
+    quantity: Number(r.quantity ?? 0),
+    wbsPath: r.wbs_path ?? undefined,
+    partyName: r.party_name ?? undefined,
+    equipmentId: r.equipment_id ?? undefined,
+    calibrationDueDate: r.calibration_due_date ?? undefined,
+    runningHours: r.running_hours != null ? Number(r.running_hours) : undefined,
+    recordedBy: r.recorded_by ?? "",
+    remarks: r.remarks ?? undefined,
+    extraData: r.extra_data ?? {},
+  };
+}
+
+function mapAssetRow(r: RawRow): ProjectAssetRecord {
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    contractorOrgId: r.contractor_org_id ?? undefined,
+    assetTag: r.asset_tag ?? "",
+    assetName: r.asset_name ?? "",
+    discipline: r.discipline ?? "MEP",
+    wbsPath: r.wbs_path ?? undefined,
+    locationText: r.location_text ?? "",
+    manufacturer: r.manufacturer ?? undefined,
+    serialNo: r.serial_no ?? undefined,
+    cxStage: r.cx_stage ?? "Installed",
+    witnessBy: r.witness_by ?? undefined,
+    commissionedDate: r.commissioned_date ?? undefined,
+    omManualRef: r.om_manual_ref ?? undefined,
+    extraData: r.extra_data ?? {},
+  };
+}
+
+function mapPunchRow(r: RawRow): PunchListItemRecord {
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    contractorOrgId: r.contractor_org_id ?? undefined,
+    snagNo: r.snag_no ?? "",
+    title: r.title ?? "",
+    discipline: r.discipline ?? "Finishing",
+    severity: r.severity ?? "Major",
+    wbsPath: r.wbs_path ?? undefined,
+    locationText: r.location_text ?? "",
+    assignedTrade: r.assigned_trade ?? "",
+    dueDate: r.due_date ?? undefined,
+    status: r.status ?? "Open",
+    raisedBy: r.raised_by ?? "",
+    rectifiedBy: r.rectified_by ?? undefined,
+    verifiedBy: r.verified_by ?? undefined,
+    pinCoords: r.pin_coords ?? undefined,
+    beforePhotoUrl: r.before_photo_url ?? undefined,
+    afterPhotoUrl: r.after_photo_url ?? undefined,
+    remarks: r.remarks ?? undefined,
+    extraData: r.extra_data ?? {},
+  };
+}
+
+function mapHandoverRow(r: RawRow): ProjectHandoverRecord {
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    contractorOrgId: r.contractor_org_id ?? undefined,
+    certificateNo: r.certificate_no ?? "",
+    certificateType: r.certificate_type ?? "TOC / Substantial Completion",
+    scopeArea: r.scope_area ?? "Entire Works",
+    issuedDate: r.issued_date ?? undefined,
+    dnpStartDate: r.dnp_start_date ?? undefined,
+    dnpEndDate: r.dnp_end_date ?? undefined,
+    omManualsComplete: Boolean(r.om_manuals_complete),
+    asBuiltsComplete: Boolean(r.as_builts_complete),
+    sparesHandedOver: Boolean(r.spares_handed_over),
+    trainingCompleted: Boolean(r.training_completed),
+    finalAccountSettled: Boolean(r.final_account_settled),
+    status: r.status ?? "Preparing",
+    signedBy: r.signed_by ?? undefined,
+    remarks: r.remarks ?? undefined,
+    extraData: r.extra_data ?? {},
+  };
+}
+
+function mapClassificationNodeRow(r: RawRow): ClassificationNode {
+  return {
+    id: r.id,
+    standard: r.standard,
+    code: r.code,
+    title: r.title,
+    parentCode: r.parent_code ?? undefined,
+    level: Number(r.level ?? 1),
+  };
+}
+
+function mapCodeClauseRow(r: RawRow): JurisdictionalCodeClause {
+  return {
+    id: r.id,
+    regionProfile: r.region_profile,
+    jurisdictionCode: r.jurisdiction_code,
+    codeFamily: r.code_family,
+    clauseNumber: r.clause_number,
+    clauseTitle: r.clause_title,
+    testingStandard: r.testing_standard ?? undefined,
+    acceptanceSummary: r.acceptance_summary ?? undefined,
+  };
+}
+
+function mapCrosswalkRuleRow(r: RawRow): ClassificationCrosswalkRule {
+  return {
+    id: r.id,
+    classificationNodeId: r.classification_node_id,
+    clauseId: r.clause_id,
+    pointType: r.point_type ?? "Hold",
+    requiresAuthoritySignoff: Boolean(r.requires_authority_signoff),
+    requiresMarApproval: Boolean(r.requires_mar_approval),
+    checklistTemplateId: r.checklist_template_id ?? undefined,
+  };
+}
+
+function mapByolDocRow(r: RawRow): OrgByolDocument {
+  return {
+    id: r.id,
+    organizationId: r.organization_id,
+    publisher: r.publisher,
+    standardCode: r.standard_code,
+    editionYear: r.edition_year,
+    licenseReference: r.license_reference,
+    licensedSeats: Number(r.licensed_seats ?? 1),
+    storagePath: r.storage_path,
+    fileName: r.file_name ?? undefined,
+    uploadedBy: r.uploaded_by ?? undefined,
+    createdAt: r.created_at ?? new Date().toISOString(),
+  };
+}
+
+export async function uploadByolPdfToStorage(
+  orgId: string,
+  file: File
+): Promise<{ storagePath: string; signedUrl?: string } | null> {
+  const supabase = getSupabaseClient();
+  if (!supabase) return null;
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const path = `${orgId}/${Date.now()}-${safeName}`;
+  const { error } = await supabase.storage
+    .from("byol-standards-vault")
+    .upload(path, file, { contentType: file.type || "application/pdf", upsert: true });
+  if (error) {
+    console.error("BYOL vault upload error:", error.message);
+    return null;
+  }
+  const { data: signed } = await supabase.storage
+    .from("byol-standards-vault")
+    .createSignedUrl(path, 60 * 60 * 12);
+  return { storagePath: path, signedUrl: signed?.signedUrl };
+}
+
+export async function getByolSignedUrl(storagePath: string): Promise<string | null> {
+  const supabase = getSupabaseClient();
+  if (!supabase || !storagePath) return null;
+  const { data } = await supabase.storage
+    .from("byol-standards-vault")
+    .createSignedUrl(storagePath, 60 * 60);
+  return data?.signedUrl ?? null;
+}
+
 /**
  * Lazy-loads only the enabled module tables scoped to `projectId` (eliminates
  * the boot-time all-project `select("*")` waterfall and omits heavy `data_url` blobs).
@@ -430,6 +841,7 @@ export async function fetchProjectSuiteModulesFromSupabase(
 
   const enabled = enabledModules ? new Set<ModuleKey>(enabledModules) : null;
   const need = (k: ModuleKey) => !enabled || enabled.has(k) || enabled.has("dashboards") || enabled.has("mpr");
+  const isSingleRfiOnly = Boolean(enabled && enabled.size === 1 && enabled.has("rfi"));
 
   const emptyRes = { data: [] as RawRow[], error: null };
 
@@ -472,7 +884,7 @@ export async function fetchProjectSuiteModulesFromSupabase(
       .eq("project_id", projectId)
       .order("item_no", { ascending: true }),
     photosPromise,
-    need("documents")
+    need("documents") || need("rfi") || need("safety") || need("closeout")
       ? supabase
           .from("project_documents")
           .select("*")
@@ -551,6 +963,118 @@ export async function fetchProjectSuiteModulesFromSupabase(
       : Promise.resolve(emptyRes),
   ]);
 
+  const [
+    clsRes,
+    wbsMapRes,
+    clauseRes,
+    xwRes,
+    subRes,
+    permRes,
+    byolDocRes,
+    byolAncRes,
+    linksRes,
+    gatesRes,
+    mailRes,
+    changeRes,
+    gatePassRes,
+    invRes,
+    assetRes,
+    punchRes,
+    handoverRes,
+  ] = await Promise.all([
+    supabase.from("classification_nodes").select("*").then((r) => (r.error ? emptyRes : r)),
+    supabase.from("wbs_classification_map").select("*").then((r) => (r.error ? emptyRes : r)),
+    supabase.from("jurisdictional_code_clauses").select("*").then((r) => (r.error ? emptyRes : r)),
+    supabase.from("classification_code_crosswalk").select("*").then((r) => (r.error ? emptyRes : r)),
+    need("submittals") || need("rfi") || need("schedule")
+      ? supabase
+          .from("project_submittals")
+          .select("*")
+          .eq("project_id", projectId)
+          .order("created_at", { ascending: false })
+          .then((r) => (r.error ? emptyRes : r))
+      : Promise.resolve(emptyRes),
+    need("permits") || need("safety") || need("schedule") || need("dashboards")
+      ? supabase
+          .from("project_permits_noc")
+          .select("*")
+          .eq("project_id", projectId)
+          .order("created_at", { ascending: false })
+          .then((r) => (r.error ? emptyRes : r))
+      : Promise.resolve(emptyRes),
+    supabase.from("org_byol_documents").select("*").then((r) => (r.error ? emptyRes : r)),
+    supabase.from("byol_clause_anchors").select("*").then((r) => (r.error ? emptyRes : r)),
+    supabase
+      .from("rfi_module_links")
+      .select("*")
+      .eq("project_id", projectId)
+      .then((r) => (r.error ? emptyRes : r)),
+    !isSingleRfiOnly
+      ? supabase
+          .from("project_stage_gates")
+          .select("*")
+          .eq("project_id", projectId)
+          .order("stage_no", { ascending: true })
+          .then((r) => (r.error ? emptyRes : r))
+      : Promise.resolve(emptyRes),
+    !isSingleRfiOnly
+      ? supabase
+          .from("project_mail")
+          .select("*")
+          .eq("project_id", projectId)
+          .order("sent_date", { ascending: false })
+          .then((r) => (r.error ? emptyRes : r))
+      : Promise.resolve(emptyRes),
+    need("contracts") || need("rfi") || need("hindrances")
+      ? supabase
+          .from("change_events")
+          .select("*")
+          .eq("project_id", projectId)
+          .order("raised_date", { ascending: false })
+          .then((r) => (r.error ? emptyRes : r))
+      : Promise.resolve(emptyRes),
+    need("logistics")
+      ? supabase
+          .from("project_gate_passes")
+          .select("*")
+          .eq("project_id", projectId)
+          .order("pass_date", { ascending: false })
+          .then((r) => (r.error ? emptyRes : r))
+      : Promise.resolve(emptyRes),
+    need("logistics")
+      ? supabase
+          .from("site_inventory_ledger")
+          .select("*")
+          .eq("project_id", projectId)
+          .order("txn_date", { ascending: false })
+          .then((r) => (r.error ? emptyRes : r))
+      : Promise.resolve(emptyRes),
+    need("closeout")
+      ? supabase
+          .from("project_assets")
+          .select("*")
+          .eq("project_id", projectId)
+          .order("asset_tag", { ascending: true })
+          .then((r) => (r.error ? emptyRes : r))
+      : Promise.resolve(emptyRes),
+    need("closeout")
+      ? supabase
+          .from("punch_list_items")
+          .select("*")
+          .eq("project_id", projectId)
+          .order("created_at", { ascending: false })
+          .then((r) => (r.error ? emptyRes : r))
+      : Promise.resolve(emptyRes),
+    need("closeout")
+      ? supabase
+          .from("project_handover_records")
+          .select("*")
+          .eq("project_id", projectId)
+          .order("created_at", { ascending: false })
+          .then((r) => (r.error ? emptyRes : r))
+      : Promise.resolve(emptyRes),
+  ]);
+
   const rawPhotos: SitePhotoRecord[] = (photosRes.data ?? []).map(mapSitePhotoRow);
   const signedPhotos = await Promise.all(
     rawPhotos.map(async (p) => {
@@ -562,10 +1086,25 @@ export async function fetchProjectSuiteModulesFromSupabase(
     })
   );
 
+  const rawDocs: ProjectDocumentRecord[] = (docsRes.data ?? []).map(mapDocumentRow);
+  const signedDocs = await Promise.all(
+    rawDocs.map(async (d) => {
+      if (!d.fileStoragePath) return d;
+      const { data } = await supabase.storage
+        .from("rfi-photos")
+        .createSignedUrl(d.fileStoragePath, 60 * 60 * 12);
+      return data?.signedUrl ? { ...d, fileUrl: data.signedUrl } : d;
+    })
+  );
+
+  const remoteCls = (clsRes.data ?? []).map(mapClassificationNodeRow);
+  const remoteClauses = (clauseRes.data ?? []).map(mapCodeClauseRow);
+  const remoteXw = (xwRes.data ?? []).map(mapCrosswalkRuleRow);
+
   return {
     projectItems: (itemsRes.data ?? []).map(mapProjectItemRow),
     sitePhotos: signedPhotos,
-    projectDocuments: (docsRes.data ?? []).map(mapDocumentRow),
+    projectDocuments: signedDocs,
     safetyRecords: (safetyRes.data ?? []).map(mapSafetyRow),
     contractsBoq: (boqRes.data ?? []).map(mapContractBoqRow),
     qualityChecks: (qcRes.data ?? []).map(mapQualityCheckRow),
@@ -576,6 +1115,34 @@ export async function fetchProjectSuiteModulesFromSupabase(
     manpowerLogs: (mpRes.data ?? []).map(mapManpowerRow),
     scheduleActivities: (schRes.data ?? []).map(mapScheduleRow),
     momMeetings: (momRes.data ?? []).map(mapMomRow),
+    classificationNodes:
+      remoteCls.length > 0 ? remoteCls : [...SEED_CLASSIFICATION_NODES],
+    wbsClassificationMaps: (wbsMapRes.data ?? []).map((r: RawRow) => ({
+      wbsNodeId: r.wbs_node_id,
+      classificationNodeId: r.classification_node_id,
+      isPrimary: Boolean(r.is_primary),
+    })),
+    codeClauses: remoteClauses.length > 0 ? remoteClauses : [...SEED_CODE_CLAUSES],
+    crosswalkRules: remoteXw.length > 0 ? remoteXw : [...SEED_CROSSWALK_RULES],
+    submittals: (subRes.data ?? []).map(mapSubmittalRow),
+    permitsNoc: (permRes.data ?? []).map(mapPermitRow),
+    byolDocuments: (byolDocRes.data ?? []).map(mapByolDocRow),
+    byolClauseAnchors: (byolAncRes.data ?? []).map((r: RawRow) => ({
+      id: r.id,
+      byolDocumentId: r.byol_document_id,
+      clauseId: r.clause_id,
+      pageNumber: Number(r.page_number ?? 1),
+      sectionLabel: r.section_label ?? undefined,
+    })),
+    rfiModuleLinks: (linksRes.data ?? []).map(mapRfiModuleLinkRow),
+    stageGates: (gatesRes.data ?? []).map(mapStageGateRow),
+    projectMail: (mailRes.data ?? []).map(mapProjectMailRow),
+    changeEvents: (changeRes.data ?? []).map(mapChangeEventRow),
+    gatePasses: (gatePassRes.data ?? []).map(mapGatePassRow),
+    inventoryLedger: (invRes.data ?? []).map(mapInventoryRow),
+    projectAssets: (assetRes.data ?? []).map(mapAssetRow),
+    punchListItems: (punchRes.data ?? []).map(mapPunchRow),
+    handoverRecords: (handoverRes.data ?? []).map(mapHandoverRow),
   };
 }
 
@@ -649,6 +1216,23 @@ export async function fetchSuiteModuleDataFromSupabase(): Promise<SuiteModuleDat
     manpowerLogs: (mpRes.data ?? []).map(mapManpowerRow),
     scheduleActivities: (schRes.data ?? []).map(mapScheduleRow),
     momMeetings: (momRes.data ?? []).map(mapMomRow),
+    classificationNodes: [...SEED_CLASSIFICATION_NODES],
+    wbsClassificationMaps: [],
+    codeClauses: [...SEED_CODE_CLAUSES],
+    crosswalkRules: [...SEED_CROSSWALK_RULES],
+    submittals: [],
+    permitsNoc: [],
+    byolDocuments: [],
+    byolClauseAnchors: [],
+    rfiModuleLinks: [],
+    stageGates: [],
+    projectMail: [],
+    changeEvents: [],
+    gatePasses: [],
+    inventoryLedger: [],
+    projectAssets: [],
+    punchListItems: [],
+    handoverRecords: [],
   };
 }
 

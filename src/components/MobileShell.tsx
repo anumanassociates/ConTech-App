@@ -50,6 +50,14 @@ export function MobileShell({
     dprEntries,
     scheduleActivities,
     momMeetings,
+    submittals,
+    permitsNoc,
+    contractsBoq,
+    projectMail,
+    changeEvents,
+    gatePasses,
+    punchListItems,
+    handoverRecords,
   } = useSuiteModules();
 
   const [showAlerts, setShowAlerts] = useState(false);
@@ -90,6 +98,14 @@ export function MobileShell({
         dprEntries,
         scheduleActivities,
         momMeetings,
+        submittals,
+        permitsNoc,
+        contractsBoq,
+        projectMail,
+        changeEvents,
+        gatePasses,
+        punchListItems,
+        handoverRecords,
       }),
     [
       currentUser,
@@ -103,6 +119,14 @@ export function MobileShell({
       dprEntries,
       scheduleActivities,
       momMeetings,
+      submittals,
+      permitsNoc,
+      contractsBoq,
+      projectMail,
+      changeEvents,
+      gatePasses,
+      punchListItems,
+      handoverRecords,
     ]
   );
 

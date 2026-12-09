@@ -1,34 +1,40 @@
 "use client";
 
-import React, { use, useState } from "react";
-import { Download, Upload, X } from "lucide-react";
+import React, { Suspense, use, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { AlertTriangle, CheckCircle2, Download, Upload, X } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { DynamicModuleFields } from "@/components/DynamicModuleFields";
 import { WbsMspP6ImportModal } from "@/components/WbsMspP6ImportModal";
 import { useApp } from "@/lib/store/AppContext";
-import { computeScheduleStats } from "@/lib/modules/calculations";
+import { computeLpsConstraints, computeScheduleStats } from "@/lib/modules/calculations";
+import { ScheduleActivityRecord } from "@/lib/modules/types";
 import { downloadWbsHierarchyCsv } from "@/lib/wbsExport";
 
-export default function ScheduleOfProjectsPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = use(params);
+function ScheduleOfProjectsInner({ id }: { id: string }) {
+  const searchParams = useSearchParams();
+  const urlTab = searchParams.get("tab");
+
   const {
     projects,
     wbsNodes,
     scheduleActivities,
+    rfis,
+    submittals,
+    permitsNoc,
     currentUser,
     currentOrg,
     addScheduleActivity,
     updateScheduleProgress,
+    updateScheduleLpsStatus,
     importScheduleWbsBatch,
   } = useApp();
   const project = projects.find((p) => p.id === id);
 
-  const [viewMode, setViewMode] = useState<"all" | "lookahead" | "critical">("all");
+  const [viewMode, setViewMode] = useState<"all" | "lookahead" | "critical" | "lps">(
+    urlTab === "lps" ? "lps" : "all"
+  );
   const [showAdd, setShowAdd] = useState(false);
   const [showImport, setShowImport] = useState(false);
 
@@ -46,6 +52,10 @@ export default function ScheduleOfProjectsPage({
   const [isCriticalPath, setIsCriticalPath] = useState(false);
   const [extraData, setExtraData] = useState<Record<string, string | number | boolean>>({});
 
+  useEffect(() => {
+    if (urlTab === "lps") setViewMode("lps");
+  }, [urlTab]);
+
   if (!project || !currentUser) {
     return (
       <WebShell projectId={id}>
@@ -56,6 +66,12 @@ export default function ScheduleOfProjectsPage({
 
   const allActivities = scheduleActivities.filter((a) => a.projectId === id);
   const stats = computeScheduleStats(allActivities);
+  const lpsReport = computeLpsConstraints({
+    activities: allActivities,
+    rfis: rfis.filter((r) => r.projectId === id),
+    submittals: submittals.filter((s) => s.projectId === id),
+    permitsNoc: permitsNoc.filter((p) => p.projectId === id),
+  });
 
   const visible =
     viewMode === "lookahead"
@@ -181,11 +197,17 @@ export default function ScheduleOfProjectsPage({
             { key: "all", label: `All Activities (${allActivities.length})` },
             { key: "lookahead", label: `3-Week Look-Ahead (${stats.lookAhead3Weeks.length})` },
             { key: "critical", label: `Critical Path (${stats.criticalCount})` },
+            {
+              key: "lps",
+              label: `LPS Lookahead & Constraints (${lpsReport.blockedCount} blocked · PPC ${lpsReport.ppcPct}%)`,
+            },
           ].map((t) => (
             <button
               key={t.key}
               type="button"
-              onClick={() => setViewMode(t.key as "all" | "lookahead" | "critical")}
+              onClick={() =>
+                setViewMode(t.key as "all" | "lookahead" | "critical" | "lps")
+              }
               className={`px-3 py-1.5 rounded-[6px] text-xs font-bold border ${
                 viewMode === t.key
                   ? "bg-[#0037B0] text-white border-[#0037B0]"
@@ -197,6 +219,125 @@ export default function ScheduleOfProjectsPage({
           ))}
         </div>
 
+        {viewMode === "lps" ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="bg-white border border-[#C4C5D7] rounded-[8px] p-3">
+                <div className="text-[11px] font-bold text-[#434655]">Make-Ready Activities</div>
+                <div className="font-mono-tabular text-xl font-bold text-[#15803D]">
+                  {lpsReport.makeReadyCount}
+                </div>
+              </div>
+              <div className="bg-white border border-[#C4C5D7] rounded-[8px] p-3">
+                <div className="text-[11px] font-bold text-[#434655]">Constraint Blocked</div>
+                <div className="font-mono-tabular text-xl font-bold text-[#BA1A1A]">
+                  {lpsReport.blockedCount}
+                </div>
+              </div>
+              <div className="bg-white border border-[#C4C5D7] rounded-[8px] p-3">
+                <div className="text-[11px] font-bold text-[#434655]">Weekly Plan Commitments</div>
+                <div className="font-mono-tabular text-xl font-bold text-[#0037B0]">
+                  {lpsReport.completedCommittedCount} / {lpsReport.committedCount}
+                </div>
+              </div>
+              <div className="bg-white border border-[#C4C5D7] rounded-[8px] p-3">
+                <div className="text-[11px] font-bold text-[#434655]">Percent Plan Complete (PPC)</div>
+                <div className="font-mono-tabular text-xl font-bold text-[#006A63]">
+                  {lpsReport.ppcPct}%
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#C4C5D7] rounded-[8px] overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-[#F2F4F6] border-b border-[#C4C5D7] text-[#434655] font-bold">
+                    <th className="py-2.5 px-3">WBS / Activity</th>
+                    <th className="py-2.5 px-3">Auto-Detected Constraints (RFIs / MARs / Permits)</th>
+                    <th className="py-2.5 px-3">Make-Ready Gate</th>
+                    <th className="py-2.5 px-3">LPS Commitment &amp; PPC</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#ECEEF0]">
+                  {lpsReport.items.map((item) => {
+                    const act = allActivities.find((a) => a.id === item.activityId);
+                    if (!act) return null;
+                    return (
+                      <tr key={`lps-${item.activityId}`} className="hover:bg-[#F7F9FB]">
+                        <td className="py-3 px-3">
+                          <div className="font-mono-tabular font-bold text-[#0037B0]">
+                            {item.wbsCode} · {item.activityCode}
+                          </div>
+                          <div className="font-bold text-[#191C1E]">{item.activityName}</div>
+                          <div className="text-[10px] text-[#747686]">
+                            {item.plannedStart} → {item.plannedFinish}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3">
+                          {item.totalBlockers === 0 ? (
+                            <span className="text-[11px] text-[#15803D] font-bold">
+                              0 active blockers
+                            </span>
+                          ) : (
+                            <div className="space-y-1">
+                              <div className="text-[11px] font-bold text-[#BA1A1A]">
+                                {item.openRfis} RFIs · {item.pendingMars} MARs · {item.pendingPermits} Permits
+                              </div>
+                              <div className="text-[10px] text-[#434655]">
+                                {item.blockerDetails.join(" · ")}
+                              </div>
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3">
+                          {item.makeReady ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#DCFCE7] text-[#15803D] text-[10px] font-bold">
+                              <CheckCircle2 className="w-3 h-3" /> Sound / Make-Ready
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#FFDAD6] text-[#93000A] text-[10px] font-bold">
+                              <AlertTriangle className="w-3 h-3" /> {item.totalBlockers} Constraints
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3">
+                          {currentUser.role !== "client" ? (
+                            <select
+                              value={act.lpsStatus ?? "Lookahead"}
+                              onChange={(e) =>
+                                updateScheduleLpsStatus(
+                                  act.id,
+                                  e.target.value as NonNullable<ScheduleActivityRecord["lpsStatus"]>
+                                )
+                              }
+                              className="px-2 py-1 rounded border border-[#C4C5D7] text-[11px] font-bold bg-white"
+                            >
+                              {(
+                                [
+                                  "Master",
+                                  "Lookahead",
+                                  "Constraint Blocked",
+                                  "Committed",
+                                  "Completed",
+                                ] as const
+                              ).map((st) => (
+                                <option key={st} value={st}>
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="font-bold text-[11px]">{act.lpsStatus ?? "Lookahead"}</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : (
         <div className="bg-white border border-[#C4C5D7] rounded-[8px] overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
@@ -270,6 +411,7 @@ export default function ScheduleOfProjectsPage({
             </tbody>
           </table>
         </div>
+        )}
       </div>
 
       {showAdd && (
@@ -382,5 +524,18 @@ export default function ScheduleOfProjectsPage({
         </div>
       )}
     </WebShell>
+  );
+}
+
+export default function ScheduleOfProjectsPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = use(params);
+  return (
+    <Suspense fallback={<div className="p-6 text-xs text-[#434655]">Loading Schedule &amp; LPS...</div>}>
+      <ScheduleOfProjectsInner id={id} />
+    </Suspense>
   );
 }

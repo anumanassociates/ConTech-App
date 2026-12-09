@@ -128,3 +128,87 @@ export async function prepareSitePhotoMedia(params: {
     sizeBytes: compressed.sizeBytes,
   };
 }
+
+/**
+ * Prepares a 2D Drawing / Blueprint sheet (PDF or image) for interactive
+ * pin-drop & vector viewing. Keeps raw PDF bytes/dataUrl intact for pdfjs-dist,
+ * uploading to Supabase Storage when online or caching in IndexedDB offline.
+ */
+export async function prepareDrawingFile(params: {
+  file: File;
+  projectId: string;
+  isCloudConnected: boolean;
+}): Promise<{
+  fileName: string;
+  fileMimeType: string;
+  fileStoragePath?: string;
+  fileUrl: string;
+}> {
+  const { file, projectId, isCloudConnected } = params;
+  const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+  const id = makeMediaId();
+
+  let blobToStore: Blob = file;
+  let mimeType = file.type || (isPdf ? "application/pdf" : "image/png");
+  let finalName = file.name;
+  let dataUrl = "";
+
+  if (!isPdf && file.type.startsWith("image/")) {
+    const compressed = await compressImageFile(file, 2200, 0.85);
+    blobToStore = compressed.blob;
+    mimeType = compressed.mimeType;
+    finalName = compressed.fileName;
+    dataUrl = compressed.dataUrl;
+  } else {
+    dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+      reader.onerror = () => reject(reader.error ?? new Error("Failed to read drawing file"));
+      reader.readAsDataURL(blobToStore);
+    });
+  }
+
+  const safeName = finalName.replace(/[^a-zA-Z0-9._-]/g, "_");
+  if (isCloudConnected) {
+    const sb = getSupabaseClient();
+    if (sb) {
+      const storagePath = `${projectId}/drawings/${id}-${safeName}`;
+      const { error } = await sb.storage
+        .from("rfi-photos")
+        .upload(storagePath, blobToStore, {
+          contentType: mimeType,
+          upsert: true,
+        });
+      if (!error) {
+        const { data: signed } = await sb.storage
+          .from("rfi-photos")
+          .createSignedUrl(storagePath, 60 * 60 * 24 * 7);
+        if (signed?.signedUrl) {
+          return {
+            fileName: finalName,
+            fileMimeType: mimeType,
+            fileStoragePath: storagePath,
+            fileUrl: signed.signedUrl,
+          };
+        }
+      }
+    }
+  }
+
+  await idbPutMediaBlob({
+    id,
+    projectId,
+    name: finalName,
+    mimeType,
+    dataUrl,
+    sizeBytes: blobToStore.size,
+    createdAt: new Date().toISOString(),
+  });
+
+  return {
+    fileName: finalName,
+    fileMimeType: mimeType,
+    fileStoragePath: `idb://${id}`,
+    fileUrl: dataUrl,
+  };
+}

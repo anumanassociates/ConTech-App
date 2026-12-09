@@ -1,7 +1,7 @@
 "use client";
 
 import React, { use, useState } from "react";
-import { X } from "lucide-react";
+import { AlertTriangle, Sparkles, X } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
 import { ModuleHeader } from "@/components/ModuleHeader";
 import { DynamicModuleFields } from "@/components/DynamicModuleFields";
@@ -12,6 +12,7 @@ import {
 } from "@/components/WbsCascadingSelector";
 import { useApp } from "@/lib/store/AppContext";
 import { canUserSeeModuleRecord } from "@/lib/workflow";
+import { listApprovedRfisByWbs } from "@/lib/modules/suiteHooks";
 
 export default function DprPage({
   params,
@@ -22,6 +23,7 @@ export default function DprPage({
   const {
     projects,
     wbsNodes,
+    rfis,
     dprEntries,
     currentUser,
     currentOrg,
@@ -64,6 +66,28 @@ export default function DprPage({
     currentUser.role === "pm_qc" ||
     currentUser.role === "qc_lead" ||
     currentUser.role === "qc_inspector";
+
+  const projectRfiHooks = listApprovedRfisByWbs({ rfis, projectId: id });
+  const modalWbsHook = listApprovedRfisByWbs({
+    rfis,
+    projectId: id,
+    wbsNodeId: wbsSel.wbsNodeId || undefined,
+    dateUpTo: reportDate,
+  });
+
+  const handleAutoPopulateRfis = () => {
+    const approvedText =
+      modalWbsHook.approvedRfis.length > 0
+        ? modalWbsHook.approvedRfis
+            .map((r) => `${r.rfiNumber} R${r.revisionNo} (${r.activityName})`)
+            .join("; ")
+        : "No approved RFIs found for selected WBS date range.";
+    const revokedWarn =
+      modalWbsHook.revokedRfis.length > 0
+        ? ` [WARNING: Revoked ${modalWbsHook.revokedRfis.map((x) => x.rfiNumber).join(", ")} — Pending R2]`
+        : "";
+    setTestsRfisSummary(`${approvedText}${revokedWarn}`);
+  };
 
   const entries = dprEntries.filter(
     (d) => d.projectId === id && canUserSeeModuleRecord(d.contractorOrgId, currentUser)
@@ -110,6 +134,31 @@ export default function DprPage({
           actionLabel={currentUser.role !== "client" ? "New DPR Entry" : undefined}
           onAction={() => setShowAdd(true)}
         />
+
+        {projectRfiHooks.revokedRfis.length > 0 && (
+          <div className="p-3.5 rounded-[8px] bg-[#FFDAD6] border border-[#BA1A1A]/40 text-xs text-[#93000A] flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold">RFI Revoked — Pending R2:</span>{" "}
+              {projectRfiHooks.revokedRfis
+                .map(
+                  (r) =>
+                    `${r.rfiNumber} (${r.discipline}${r.revokeReason ? `: ${r.revokeReason}` : ""})`
+                )
+                .join(" · ")}
+              . Review affected DPR progress entries prior to billing certification.
+            </div>
+          </div>
+        )}
+
+        {projectRfiHooks.uninspectedHoldNodes.length > 0 && (
+          <div className="p-3 rounded-[8px] bg-[#FEF3C7] border border-[#F59E0B]/40 text-xs text-[#78350F]">
+            <strong>Hold Point Advisory:</strong> Open Hold-Point RFIs pending inspection approval:{" "}
+            <span className="font-mono-tabular font-bold">
+              {projectRfiHooks.uninspectedHoldNodes.slice(0, 6).join(", ")}
+            </span>
+          </div>
+        )}
 
         <div className="space-y-3">
           {entries.map((d) => (
@@ -284,12 +333,23 @@ export default function DprPage({
                 onChange={(e) => setMaterialSummary(e.target.value)}
                 className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
               />
-              <input
-                placeholder="Tests & RFIs done today"
-                value={testsRfisSummary}
-                onChange={(e) => setTestsRfisSummary(e.target.value)}
-                className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
-              />
+              <div className="flex gap-1.5 items-center">
+                <input
+                  placeholder="Tests & RFIs done today"
+                  value={testsRfisSummary}
+                  onChange={(e) => setTestsRfisSummary(e.target.value)}
+                  className="flex-1 px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={handleAutoPopulateRfis}
+                  title="Auto-populate from Approved RFIs for selected WBS"
+                  className="shrink-0 inline-flex items-center gap-1 px-2.5 py-2 rounded-[6px] bg-[#006A63] text-white text-[11px] font-bold"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Auto-Fill
+                </button>
+              </div>
               <input
                 placeholder="Next-day plan"
                 value={nextDayPlan}

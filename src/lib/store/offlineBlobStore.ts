@@ -92,7 +92,10 @@ export function sanitizeStateForLocalStorage<T>(state: T): T {
   const seen = new WeakSet<object>();
   function stripLarge(val: unknown): unknown {
     if (typeof val === "string") {
-      if (val.startsWith("data:image/") && val.length > 24000) {
+      if (
+        (val.startsWith("data:image/") || val.startsWith("data:application/pdf")) &&
+        val.length > 24000
+      ) {
         return "idb://stripped";
       }
       return val;
