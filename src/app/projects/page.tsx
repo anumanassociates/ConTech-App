@@ -87,14 +87,16 @@ export default function ProjectsPage() {
               Open a project to manage Site Data, Quality RFIs, and Safety.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowCreate(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-[6px] bg-[#0037B0] hover:bg-[#1D4ED8] text-white text-sm font-bold transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            Create Project
-          </button>
+          {currentUser?.role === "admin" && (
+            <button
+              type="button"
+              onClick={() => setShowCreate(true)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-[6px] bg-[#0037B0] hover:bg-[#1D4ED8] text-white text-sm font-bold transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              Create Project
+            </button>
+          )}
         </div>
 
         <div className="relative max-w-md">
@@ -108,7 +110,21 @@ export default function ProjectsPage() {
           />
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        {filtered.length === 0 ? (
+          <div className="bg-[#FFFFFF] border border-dashed border-[#C4C5D7] rounded-[8px] p-12 text-center space-y-2">
+            <h2 className="font-headline font-bold text-base text-[#191C1E]">
+              {allowedProjectIds.size === 0 && currentUser?.role !== "admin"
+                ? "No projects assigned yet"
+                : "No matching projects"}
+            </h2>
+            <p className="text-xs text-[#434655] max-w-md mx-auto">
+              {allowedProjectIds.size === 0 && currentUser?.role !== "admin"
+                ? "You are signed in. Your Project Admin will assign you to a project and permission group soon."
+                : "Try clearing your search filter or create a new project."}
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {filtered.map((p) => (
             <div
               key={p.id}
@@ -194,7 +210,8 @@ export default function ProjectsPage() {
               </div>
             </div>
           ))}
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Create Project Modal */}

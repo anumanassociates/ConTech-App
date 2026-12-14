@@ -10,11 +10,23 @@ import {
   GitBranch,
   Plus,
   Search,
+  Shield,
   Trash2,
+  Users,
+  X,
 } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
 import { useApp } from "@/lib/store/AppContext";
-import { WbsExecutionMode, WbsMode, WbsNode } from "@/lib/types";
+import {
+  PermissionNodeKey,
+  ProjectGroup,
+  ProjectGroupMatrix,
+  ProjectGroupModules,
+  ProjectGroupPermissions,
+  WbsExecutionMode,
+  WbsMode,
+  WbsNode,
+} from "@/lib/types";
 import {
   buildParallelLevelMatrix,
   getProjectWbsStats,
@@ -36,20 +48,39 @@ export default function ProjectSetupPage({
     wbsNodes,
     people,
     projectMembers,
+    projectGroups,
     addWbsNode,
     updateWbsNode,
     deleteWbsNode,
     cloneWbsSubtreeToSiblings,
     updateProjectWbsMode,
     toggleProjectMember,
+    assignMemberGroup,
+    toggleMemberGroup,
+    createProjectGroup,
+    updateProjectGroup,
+    deleteProjectGroup,
+    fetchTemplateGroups,
     updateProjectSla,
   } = useApp();
 
   const project = projects.find((p) => p.id === id);
   const [tab, setTab] = useState<"wbs" | "people" | "quality" | "safety">("wbs");
+  const [peopleSubTab, setPeopleSubTab] = useState<"users" | "groups">("users");
   const [wbsSearch, setWbsSearch] = useState("");
   const [wbsView, setWbsView] = useState<"tree" | "matrix">("tree");
   const [peopleSearch, setPeopleSearch] = useState("");
+  const [groupSearch, setGroupSearch] = useState("");
+  const [peopleNotice, setPeopleNotice] = useState("");
+  const [showAddGroup, setShowAddGroup] = useState(false);
+  const [newGroupName, setNewGroupName] = useState("");
+  const [newGroupDesc, setNewGroupDesc] = useState("");
+  const [permModalGroupId, setPermModalGroupId] = useState<string | null>(null);
+  const [usersModalGroupId, setUsersModalGroupId] = useState<string | null>(null);
+  const [permSearch, setPermSearch] = useState("");
+  const [expandedSections, setExpandedSections] = useState<Set<string>>(
+    () => new Set(["projectSetup", "quality", "dashboard"])
+  );
 
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
   const [newRootName, setNewRootName] = useState("");
@@ -629,61 +660,691 @@ export default function ProjectSetupPage({
           </div>
         )}
 
-        {tab === "people" && (
-          <div className="space-y-4">
-            <div className="relative max-w-sm">
-              <Search className="w-4 h-4 text-[#747686] absolute left-3 top-2.5" />
-              <input
-                type="search"
-                value={peopleSearch}
-                onChange={(e) => setPeopleSearch(e.target.value)}
-                placeholder="Search people"
-                className="w-full pl-9 pr-3 py-2 rounded-[6px] border border-[#C4C5D7] bg-[#FFFFFF] text-sm"
-              />
-            </div>
+        {tab === "people" && (() => {
+          const thisProjectGroups = projectGroups.filter((g) => g.projectId === id);
+          const filteredGroups = thisProjectGroups.filter((g) =>
+            g.name.toLowerCase().includes(groupSearch.trim().toLowerCase())
+          );
+          const permGroup = thisProjectGroups.find((g) => g.id === permModalGroupId) ?? null;
+          const usersGroup = thisProjectGroups.find((g) => g.id === usersModalGroupId) ?? null;
 
-            <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] divide-y divide-[#ECEEF0]">
-              {filteredPeople.map((person) => {
-                const member = projectMembers.find(
-                  (m) => m.projectId === id && m.personId === person.id
-                );
-                const isActive = Boolean(member?.active);
-                return (
-                  <label
-                    key={person.id}
-                    className="flex items-center justify-between px-4 py-3 cursor-pointer hover:bg-[#F7F9FB]"
+          const toggleGroupPerm = async (
+            grp: ProjectGroup,
+            key: keyof ProjectGroupPermissions
+          ) => {
+            const nextPerms = { ...grp.permissions, [key]: !grp.permissions[key] };
+            const res = await updateProjectGroup(grp.id, { permissions: nextPerms });
+            if (!res.ok && res.error) setPeopleNotice(`Error saving permission: ${res.error}`);
+          };
+
+          const toggleGroupModule = async (
+            grp: ProjectGroup,
+            key: keyof ProjectGroupModules
+          ) => {
+            const nextMods = { ...grp.modules, [key]: !grp.modules[key] };
+            const res = await updateProjectGroup(grp.id, { modules: nextMods });
+            if (!res.ok && res.error) setPeopleNotice(`Error saving module: ${res.error}`);
+          };
+
+          return (
+            <div className="space-y-4">
+              {/* Sub-tabs: Groups Permission | User Permission */}
+              <div className="flex items-center gap-6 border-b border-[#ECEEF0]">
+                <button
+                  type="button"
+                  onClick={() => setPeopleSubTab("groups")}
+                  className={`pb-2 text-sm font-bold border-b-2 transition-colors ${
+                    peopleSubTab === "groups"
+                      ? "border-[#D97706] text-[#191C1E]"
+                      : "border-transparent text-[#434655] hover:text-[#191C1E]"
+                  }`}
+                >
+                  Groups Permission
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPeopleSubTab("users")}
+                  className={`pb-2 text-sm font-bold border-b-2 transition-colors ${
+                    peopleSubTab === "users"
+                      ? "border-[#D97706] text-[#191C1E]"
+                      : "border-transparent text-[#434655] hover:text-[#191C1E]"
+                  }`}
+                >
+                  User Permission
+                </button>
+              </div>
+
+              {peopleNotice && (
+                <div className="p-3 rounded-[6px] bg-[#E0F2FE] border border-[#BAE6FD] text-xs font-bold text-[#0C4A6E] flex items-center justify-between">
+                  <span>{peopleNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setPeopleNotice("")}
+                    className="underline ml-4"
                   >
-                    <div className="flex items-center gap-3">
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
+              {peopleSubTab === "groups" ? (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddGroup(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] bg-[#F59E0B] hover:bg-[#D97706] text-[#191C1E] text-xs font-bold"
+                    >
+                      <Plus className="w-4 h-4" />
+                      Add User Group
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const count = await fetchTemplateGroups(id);
+                        setPeopleNotice(
+                          count > 0
+                            ? `Added ${count} template group(s) (QC PM, QC Engineer, Contractor, Management).`
+                            : "All template groups are already present in this project."
+                        );
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] border border-[#C4C5D7] bg-white hover:bg-[#F7F9FB] text-[#191C1E] text-xs font-bold"
+                    >
+                      <Plus className="w-4 h-4" />
+                      Fetch Templates
+                    </button>
+                    <div className="relative flex-1 min-w-[200px] max-w-xs">
+                      <Search className="w-4 h-4 text-[#747686] absolute left-3 top-2.5" />
                       <input
-                        type="checkbox"
-                        checked={isActive}
-                        onChange={() => toggleProjectMember(id, person.id)}
-                        className="rounded border-[#747686] text-[#0037B0]"
+                        type="search"
+                        value={groupSearch}
+                        onChange={(e) => setGroupSearch(e.target.value)}
+                        placeholder="Search by group name"
+                        className="w-full pl-9 pr-3 py-2 rounded-[6px] border border-[#C4C5D7] bg-[#FFFFFF] text-xs"
                       />
-                      <div>
-                        <div className="text-sm font-bold text-[#191C1E]">
-                          {person.firstName} {person.lastName}
+                    </div>
+                  </div>
+
+                  {filteredGroups.length === 0 ? (
+                    <div className="bg-[#FFFFFF] border border-dashed border-[#C4C5D7] rounded-[8px] p-8 text-center space-y-2">
+                      <p className="text-sm font-bold text-[#191C1E]">
+                        No project groups yet
+                      </p>
+                      <p className="text-xs text-[#434655]">
+                        Click &ldquo;+ Add User Group&rdquo; or &ldquo;+ Fetch Templates&rdquo; to create QC PM, QC Engineer, and Contractor groups.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                      {filteredGroups.map((grp) => {
+                        const memberCount = projectMembers.filter(
+                          (m) =>
+                            m.projectId === id &&
+                            m.active &&
+                            (m.groupIds?.includes(grp.id) || m.groupId === grp.id)
+                        ).length;
+                        return (
+                          <div
+                            key={grp.id}
+                            className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4 flex flex-col justify-between gap-4 hover:border-[#F59E0B] transition-colors"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <h3 className="font-headline font-bold text-sm text-[#191C1E]">
+                                  {grp.name}
+                                </h3>
+                                {grp.description && (
+                                  <p className="text-[11px] text-[#434655] mt-1 line-clamp-2">
+                                    {grp.description}
+                                  </p>
+                                )}
+                                <div className="mt-2 flex flex-wrap gap-1">
+                                  {grp.permissions.admin && (
+                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#FEE2E2] text-[#991B1B]">
+                                      Admin
+                                    </span>
+                                  )}
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#F2F4F6] text-[#434655]">
+                                    {memberCount} user{memberCount === 1 ? "" : "s"}
+                                  </span>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const res = await deleteProjectGroup(grp.id);
+                                  if (!res.ok && res.error) setPeopleNotice(res.error);
+                                }}
+                                className="p-1 rounded text-[#747686] hover:text-[#BA1A1A] hover:bg-[#FFDAD6]/40"
+                                title="Delete Group"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#ECEEF0]">
+                              <button
+                                type="button"
+                                onClick={() => setPermModalGroupId(grp.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[4px] border border-[#C4C5D7] text-[11px] font-bold text-[#191C1E] hover:bg-[#F7F9FB]"
+                              >
+                                <Shield className="w-3 h-3" />
+                                Permissions
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setUsersModalGroupId(grp.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[4px] border border-[#C4C5D7] text-[11px] font-bold text-[#191C1E] hover:bg-[#F7F9FB]"
+                              >
+                                <Users className="w-3 h-3" />
+                                Users
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="relative flex-1 min-w-[220px] max-w-sm">
+                      <Search className="w-4 h-4 text-[#747686] absolute left-3 top-2.5" />
+                      <input
+                        type="search"
+                        value={peopleSearch}
+                        onChange={(e) => setPeopleSearch(e.target.value)}
+                        placeholder="Search company people"
+                        className="w-full pl-9 pr-3 py-2 rounded-[6px] border border-[#C4C5D7] bg-[#FFFFFF] text-sm"
+                      />
+                    </div>
+                    <p className="text-xs text-[#434655]">
+                      Company <strong>Admin</strong> users automatically have full access to every project without needing assignment.
+                    </p>
+                  </div>
+
+                  <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] divide-y divide-[#ECEEF0]">
+                    {filteredPeople.map((person) => {
+                      const member = projectMembers.find(
+                        (m) => m.projectId === id && m.personId === person.id
+                      );
+                      const isActive = Boolean(member?.active);
+                      const isCompanyAdmin = person.role === "admin";
+                      return (
+                        <div
+                          key={person.id}
+                          className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-[#F7F9FB]"
+                        >
+                          <label className="flex items-center gap-3 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={isActive || isCompanyAdmin}
+                              disabled={isCompanyAdmin}
+                              onChange={async () => {
+                                const res = await toggleProjectMember(id, person.id);
+                                if (!res.ok && res.error) {
+                                  setPeopleNotice(`Failed to save assignment: ${res.error}`);
+                                }
+                              }}
+                              className="rounded border-[#747686] text-[#0037B0]"
+                            />
+                            <div>
+                              <div className="text-sm font-bold text-[#191C1E]">
+                                {person.firstName} {person.lastName}
+                              </div>
+                              <div className="text-xs text-[#434655]">
+                                {person.designation} · {person.department} ·{" "}
+                                {person.role === "admin"
+                                  ? "Admin"
+                                  : person.role === "contractor_engineer" ||
+                                      person.role === "pm_contractor"
+                                    ? "Contractor"
+                                    : "Employee"}
+                              </div>
+                            </div>
+                          </label>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            {!isCompanyAdmin &&
+                              (member?.groupIds && member.groupIds.length > 0
+                                ? member.groupIds
+                                : member?.groupId
+                                  ? [member.groupId]
+                                  : []
+                              ).map((gid) => {
+                                const grp = thisProjectGroups.find((g) => g.id === gid);
+                                if (!grp) return null;
+                                return (
+                                  <span
+                                    key={gid}
+                                    className="text-[11px] font-bold px-2 py-0.5 rounded-[4px] bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A]"
+                                  >
+                                    {grp.name}
+                                  </span>
+                                );
+                              })}
+                            <span
+                              className={`text-xs font-bold px-2 py-0.5 rounded-[4px] ${
+                                isCompanyAdmin
+                                  ? "bg-[#E0E7FF] text-[#0037B0]"
+                                  : isActive
+                                    ? "bg-[#DCFCE7] text-[#14532D]"
+                                    : "bg-[#ECEEF0] text-[#434655]"
+                              }`}
+                            >
+                              {isCompanyAdmin
+                                ? "Global Admin"
+                                : isActive
+                                  ? "Active"
+                                  : "Unassigned"}
+                            </span>
+                          </div>
                         </div>
-                        <div className="text-xs text-[#434655]">
-                          {person.designation} · {person.role.replace("_", " ")}
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Add User Group Modal */}
+              {showAddGroup && (
+                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+                  <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] max-w-md w-full p-5 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-headline font-bold text-lg">Add User Group</h3>
+                      <button type="button" onClick={() => setShowAddGroup(false)}>
+                        <X className="w-5 h-5 text-[#747686]" />
+                      </button>
+                    </div>
+                    <div className="space-y-3">
+                      <input
+                        required
+                        placeholder="Group Name (e.g. QC PM, QC Engineer)"
+                        value={newGroupName}
+                        onChange={(e) => setNewGroupName(e.target.value)}
+                        className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+                      />
+                      <input
+                        placeholder="Description (optional)"
+                        value={newGroupDesc}
+                        onChange={(e) => setNewGroupDesc(e.target.value)}
+                        className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowAddGroup(false)}
+                        className="px-4 py-2 rounded-[6px] border border-[#C4C5D7] text-xs font-bold"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!newGroupName.trim()) return;
+                          const res = await createProjectGroup({
+                            projectId: id,
+                            name: newGroupName.trim(),
+                            description: newGroupDesc.trim() || undefined,
+                            permissions: {
+                              create: true,
+                              view: true,
+                              edit: false,
+                              delete: false,
+                              admin: false,
+                            },
+                            modules: {
+                              projectSetup: false,
+                              rfi: true,
+                              cube: true,
+                              qcQueue: false,
+                            },
+                          });
+                          if (!res.ok && res.error) setPeopleNotice(res.error);
+                          setNewGroupName("");
+                          setNewGroupDesc("");
+                          setShowAddGroup(false);
+                        }}
+                        className="px-4 py-2 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
+                      >
+                        Create Group
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Group Permissions Matrix Modal */}
+              {permGroup && (() => {
+                const PERM_TREE: {
+                  key: string;
+                  label: string;
+                  children: { key: PermissionNodeKey; label: string }[];
+                }[] = [
+                  {
+                    key: "projectSetup",
+                    label: "Project Setup",
+                    children: [
+                      { key: "projectSetup.wbs", label: "WBS & Locations" },
+                      { key: "projectSetup.people", label: "People & Groups" },
+                      { key: "projectSetup.qualitySla", label: "Quality / SLA Settings" },
+                    ],
+                  },
+                  {
+                    key: "quality",
+                    label: "Quality",
+                    children: [
+                      { key: "quality.rfi", label: "RFI Management" },
+                      { key: "quality.cube", label: "Concrete Cube Testing" },
+                      { key: "quality.qcQueue", label: "QC Lead Queue & Assignment" },
+                    ],
+                  },
+                  {
+                    key: "dashboard",
+                    label: "Dashboard",
+                    children: [
+                      { key: "dashboard.analytics", label: "Analytics & Insights" },
+                    ],
+                  },
+                ];
+
+                const COLS: { key: keyof ProjectGroupPermissions; label: string }[] = [
+                  { key: "view", label: "View" },
+                  { key: "create", label: "Create" },
+                  { key: "edit", label: "Edit" },
+                  { key: "delete", label: "Delete" },
+                  { key: "admin", label: "Admin" },
+                ];
+
+                const getCell = (nodeKey: PermissionNodeKey, col: keyof ProjectGroupPermissions) => {
+                  const m = permGroup.matrix?.[nodeKey];
+                  if (m) return Boolean(m[col]);
+                  // Fallback to legacy modules + permissions
+                  const modActive =
+                    nodeKey.startsWith("projectSetup")
+                      ? permGroup.modules.projectSetup
+                      : nodeKey === "quality.rfi"
+                        ? permGroup.modules.rfi
+                        : nodeKey === "quality.cube"
+                          ? permGroup.modules.cube
+                          : nodeKey === "quality.qcQueue"
+                            ? permGroup.modules.qcQueue
+                            : true;
+                  return modActive && Boolean(permGroup.permissions[col]);
+                };
+
+                const toggleCell = async (
+                  nodeKeys: PermissionNodeKey[],
+                  col: keyof ProjectGroupPermissions,
+                  nextVal: boolean
+                ) => {
+                  const nextMatrix: ProjectGroupMatrix = { ...(permGroup.matrix ?? {}) };
+                  for (const nk of nodeKeys) {
+                    const existingRow = nextMatrix[nk] ?? {
+                      view: getCell(nk, "view"),
+                      create: getCell(nk, "create"),
+                      edit: getCell(nk, "edit"),
+                      delete: getCell(nk, "delete"),
+                      admin: getCell(nk, "admin"),
+                    };
+                    nextMatrix[nk] = { ...existingRow, [col]: nextVal };
+                  }
+                  const res = await updateProjectGroup(permGroup.id, { matrix: nextMatrix });
+                  if (!res.ok && res.error) setPeopleNotice(res.error);
+                };
+
+                const q = permSearch.trim().toLowerCase();
+
+                return (
+                  <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+                    <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] max-w-4xl w-full p-5 space-y-4 max-h-[90vh] flex flex-col">
+                      <div className="flex items-center justify-between border-b border-[#ECEEF0] pb-3">
+                        <div className="flex items-center gap-6">
+                          <button
+                            type="button"
+                            className="pb-1 text-sm font-bold border-b-2 border-[#D97706] text-[#191C1E]"
+                          >
+                            Permissions
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const gid = permGroup.id;
+                              setPermModalGroupId(null);
+                              setUsersModalGroupId(gid);
+                            }}
+                            className="pb-1 text-sm font-bold border-b-2 border-transparent text-[#434655] hover:text-[#191C1E]"
+                          >
+                            Users
+                          </button>
+                          <span className="text-xs font-semibold text-[#747686]">
+                            ({permGroup.name})
+                          </span>
                         </div>
+                        <button type="button" onClick={() => setPermModalGroupId(null)}>
+                          <X className="w-5 h-5 text-[#747686]" />
+                        </button>
+                      </div>
+
+                      <div className="overflow-y-auto border border-[#ECEEF0] rounded-[6px] flex-1">
+                        <table className="w-full text-left border-collapse">
+                          <thead>
+                            <tr className="bg-[#FFF7ED] border-b border-[#FDE68A] text-xs font-bold text-[#191C1E]">
+                              <th className="py-2.5 px-4">
+                                <div className="flex items-center gap-3">
+                                  <span>Permissions</span>
+                                  <input
+                                    type="search"
+                                    value={permSearch}
+                                    onChange={(e) => setPermSearch(e.target.value)}
+                                    placeholder="Search by Permission"
+                                    className="px-2.5 py-1 rounded-[4px] border border-[#C4C5D7] bg-white text-xs font-normal w-48"
+                                  />
+                                </div>
+                              </th>
+                              {COLS.map((c) => (
+                                <th key={c.key} className="py-2.5 px-3 text-center w-20">
+                                  {c.label}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#ECEEF0] text-xs">
+                            {PERM_TREE.map((section) => {
+                              const matchingChildren = section.children.filter(
+                                (ch) =>
+                                  !q ||
+                                  section.label.toLowerCase().includes(q) ||
+                                  ch.label.toLowerCase().includes(q)
+                              );
+                              if (matchingChildren.length === 0) return null;
+                              const isExpanded = expandedSections.has(section.key) || Boolean(q);
+                              const childKeys = section.children.map((c) => c.key);
+
+                              return (
+                                <React.Fragment key={section.key}>
+                                  <tr className="bg-[#FFFFFF] hover:bg-[#F7F9FB]">
+                                    <td className="py-2.5 px-4 font-bold text-[#0037B0]">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setExpandedSections((prev) => {
+                                            const next = new Set(prev);
+                                            if (next.has(section.key)) next.delete(section.key);
+                                            else next.add(section.key);
+                                            return next;
+                                          });
+                                        }}
+                                        className="inline-flex items-center gap-2"
+                                      >
+                                        <span className="w-5 h-5 inline-flex items-center justify-center rounded border border-[#C4C5D7] bg-[#F7F9FB] text-[#191C1E] font-mono-tabular text-xs">
+                                          {isExpanded ? "−" : "+"}
+                                        </span>
+                                        {section.label}
+                                      </button>
+                                    </td>
+                                    {COLS.map((c) => {
+                                      const allChecked = childKeys.every((nk) =>
+                                        getCell(nk, c.key)
+                                      );
+                                      return (
+                                        <td key={c.key} className="py-2.5 px-3 text-center">
+                                          <input
+                                            type="checkbox"
+                                            checked={allChecked}
+                                            onChange={() =>
+                                              toggleCell(childKeys, c.key, !allChecked)
+                                            }
+                                            className="w-4 h-4 rounded accent-[#F59E0B] cursor-pointer"
+                                          />
+                                        </td>
+                                      );
+                                    })}
+                                  </tr>
+                                  {isExpanded &&
+                                    matchingChildren.map((child) => (
+                                      <tr key={child.key} className="bg-[#FFFFFF] hover:bg-[#F7F9FB]">
+                                        <td className="py-2.5 pl-12 pr-4 text-[#191C1E] font-medium">
+                                          <span className="text-[#C4C5D7] mr-2">└</span>
+                                          {child.label}
+                                        </td>
+                                        {COLS.map((c) => {
+                                          const checked = getCell(child.key, c.key);
+                                          return (
+                                            <td key={c.key} className="py-2.5 px-3 text-center">
+                                              <input
+                                                type="checkbox"
+                                                checked={checked}
+                                                onChange={() =>
+                                                  toggleCell([child.key], c.key, !checked)
+                                                }
+                                                className="w-4 h-4 rounded accent-[#F59E0B] cursor-pointer"
+                                              />
+                                            </td>
+                                          );
+                                        })}
+                                      </tr>
+                                    ))}
+                                </React.Fragment>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => setPermModalGroupId(null)}
+                          className="px-4 py-2 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
+                        >
+                          Done
+                        </button>
                       </div>
                     </div>
-                    <span
-                      className={`text-xs font-bold px-2 py-0.5 rounded-[4px] ${
-                        isActive
-                          ? "bg-[#DCFCE7] text-[#14532D]"
-                          : "bg-[#ECEEF0] text-[#434655]"
-                      }`}
-                    >
-                      {isActive ? "Active" : "Unassigned"}
-                    </span>
-                  </label>
+                  </div>
                 );
-              })}
+              })()}
+
+              {/* Group Users Modal (Multi-Group Membership) */}
+              {usersGroup && (
+                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+                  <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] max-w-md w-full p-5 space-y-4">
+                    <div className="flex items-center justify-between border-b border-[#ECEEF0] pb-3">
+                      <div className="flex items-center gap-6">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const gid = usersGroup.id;
+                            setUsersModalGroupId(null);
+                            setPermModalGroupId(gid);
+                          }}
+                          className="pb-1 text-sm font-bold border-b-2 border-transparent text-[#434655] hover:text-[#191C1E]"
+                        >
+                          Permissions
+                        </button>
+                        <button
+                          type="button"
+                          className="pb-1 text-sm font-bold border-b-2 border-[#D97706] text-[#191C1E]"
+                        >
+                          Users
+                        </button>
+                        <span className="text-xs font-semibold text-[#747686]">
+                          ({usersGroup.name})
+                        </span>
+                      </div>
+                      <button type="button" onClick={() => setUsersModalGroupId(null)}>
+                        <X className="w-5 h-5 text-[#747686]" />
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-[#434655]">
+                      A person can belong to multiple groups. Checking a person here adds them to <strong>{usersGroup.name}</strong> and grants its permissions in addition to any other groups they belong to.
+                    </p>
+                    <div className="max-h-72 overflow-y-auto divide-y divide-[#ECEEF0] border border-[#C4C5D7] rounded-[6px]">
+                      {people
+                        .filter((p) => p.role !== "admin")
+                        .map((person) => {
+                          const member = projectMembers.find(
+                            (m) => m.projectId === id && m.personId === person.id
+                          );
+                          const inGroup = Boolean(
+                            member?.active &&
+                              (member.groupIds?.includes(usersGroup.id) ||
+                                member.groupId === usersGroup.id)
+                          );
+                          return (
+                            <label
+                              key={person.id}
+                              className="flex items-center justify-between px-3 py-2.5 cursor-pointer hover:bg-[#F7F9FB]"
+                            >
+                              <div className="flex items-center gap-2.5">
+                                <input
+                                  type="checkbox"
+                                  checked={inGroup}
+                                  onChange={async () => {
+                                    const res = await toggleMemberGroup(
+                                      id,
+                                      person.id,
+                                      usersGroup.id
+                                    );
+                                    if (!res.ok && res.error) setPeopleNotice(res.error);
+                                  }}
+                                  className="rounded text-[#0037B0]"
+                                />
+                                <div>
+                                  <div className="text-xs font-bold text-[#191C1E]">
+                                    {person.firstName} {person.lastName}
+                                  </div>
+                                  <div className="text-[11px] text-[#434655]">
+                                    {person.designation} · {person.department}
+                                  </div>
+                                </div>
+                              </div>
+                              {!member?.active && (
+                                <span className="text-[10px] font-semibold text-[#747686]">
+                                  Will activate
+                                </span>
+                              )}
+                            </label>
+                          );
+                        })}
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setUsersModalGroupId(null)}
+                        className="px-4 py-2 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
+                      >
+                        Done
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {tab === "quality" && (
           <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-6 max-w-xl space-y-4">

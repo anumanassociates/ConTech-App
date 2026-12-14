@@ -2,12 +2,14 @@
 
 import React, { use, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Camera,
   CheckCircle2,
   FileCheck2,
   FileDown,
+  MessageSquarePlus,
   RotateCcw,
   ShieldAlert,
   Trash2,
@@ -32,12 +34,16 @@ export default function InspectorReviewPage({
   params: Promise<{ id: string; rfiId: string }>;
 }) {
   const { id, rfiId } = use(params);
+  const router = useRouter();
   const {
     projects,
     rfis,
     currentUser,
     startReview,
     recordDecision,
+    addRfiComment,
+    deleteRfi,
+    hasProjectAccess,
     withdrawRfi,
     revokeRfi,
   } = useApp();
@@ -48,6 +54,7 @@ export default function InspectorReviewPage({
   const [selectedDecision, setSelectedDecision] =
     useState<DecisionOutcome>("Approved");
   const [remarks, setRemarks] = useState("");
+  const [directComment, setDirectComment] = useState("");
   const [qcPhotos, setQcPhotos] = useState<RfiAttachment[]>([]);
   const [error, setError] = useState("");
   const [actionMsg, setActionMsg] = useState("");
@@ -95,9 +102,22 @@ export default function InspectorReviewPage({
 
   const canDecide =
     (rfi.status === "Assigned" || rfi.status === "In Review") &&
-    ((currentUser.role === "qc_inspector" &&
-      rfi.assignedToPersonId === currentUser.id) ||
-      currentUser.role === "qc_lead");
+    (currentUser.role === "admin" ||
+      currentUser.role === "qc_lead" ||
+      currentUser.role === "pm_qc" ||
+      (currentUser.role === "qc_inspector" &&
+        rfi.assignedToPersonId === currentUser.id) ||
+      hasProjectAccess(id, "qcQueue", "edit"));
+
+  const canDirectComment =
+    currentUser.role === "admin" ||
+    currentUser.role === "pm_qc" ||
+    currentUser.role === "qc_lead" ||
+    hasProjectAccess(id, "qcQueue", "admin") ||
+    hasProjectAccess(id, "rfi", "admin");
+
+  const canDeleteRfi =
+    currentUser.role === "admin" || hasProjectAccess(id, "rfi", "delete");
 
   const handleQcPhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -146,6 +166,23 @@ export default function InspectorReviewPage({
           </Link>
 
           <div className="flex flex-wrap items-center gap-2">
+            {canDeleteRfi && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await deleteRfi(rfi.id);
+                  if (res.ok) {
+                    router.push(`/projects/${id}/quality/rfi`);
+                  } else if (res.error) {
+                    setError(res.error);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] border border-[#BA1A1A] text-[#BA1A1A] hover:bg-[#FFDAD6] text-xs font-bold"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete RFI
+              </button>
+            )}
             {canUserWithdraw(rfi, currentUser) && (
               <button
                 type="button"
@@ -377,6 +414,72 @@ export default function InspectorReviewPage({
                 </div>
               </div>
             )}
+
+            {/* Direct Senior Comments (Admin & QC PM — no queue self-assignment needed) */}
+            <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="font-headline font-bold text-base text-[#191C1E]">
+                  Review Comments ({rfi.comments?.length ?? 0})
+                </h2>
+                {canDirectComment && (
+                  <span className="text-[11px] font-bold text-[#0037B0] bg-[#EEF2FF] px-2 py-0.5 rounded-[4px]">
+                    Direct Comment Enabled
+                  </span>
+                )}
+              </div>
+
+              {(rfi.comments?.length ?? 0) > 0 && (
+                <div className="space-y-2">
+                  {rfi.comments!.map((c) => (
+                    <div
+                      key={c.id}
+                      className="p-3 rounded-[6px] bg-[#F7F9FB] border border-[#ECEEF0] text-xs space-y-1"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-[#191C1E]">
+                          {c.authorName}{" "}
+                          <span className="font-normal text-[#434655]">
+                            ({c.authorRole.replace("_", " ")})
+                          </span>
+                        </span>
+                        <span className="font-mono-tabular text-[#747686]">
+                          {formatShortDateTime(c.createdAt)}
+                        </span>
+                      </div>
+                      <p className="text-[#191C1E]">{c.text}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {canDirectComment && (
+                <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={directComment}
+                    onChange={(e) => setDirectComment(e.target.value)}
+                    placeholder="Add an official Admin / QC PM comment directly..."
+                    className="flex-1 px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-xs bg-white focus:outline-none focus:border-[#0037B0]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = addRfiComment(rfi.id, directComment);
+                      if (!res.ok) {
+                        setError(res.error ?? "Unable to add comment");
+                        return;
+                      }
+                      setDirectComment("");
+                      setActionMsg("Comment posted.");
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-[6px] bg-[#0037B0] hover:bg-[#1D4ED8] text-white text-xs font-bold"
+                  >
+                    <MessageSquarePlus className="w-3.5 h-3.5" />
+                    Post Comment
+                  </button>
+                </div>
+              )}
+            </div>
 
             {/* Revision & Audit Log */}
             <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-5 space-y-3">

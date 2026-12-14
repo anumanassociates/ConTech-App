@@ -93,9 +93,12 @@ export default function LoginPage() {
       <div className="w-full max-w-md bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-7 space-y-6">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-[6px] bg-[#0037B0] text-white flex items-center justify-center">
-              <CheckSquare className="w-5 h-5" />
-            </div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/anuman-logo.png"
+              alt="Anuman"
+              className="w-10 h-10 object-contain"
+            />
             <div>
               <h1 className="font-headline font-bold text-xl text-[#191C1E]">
                 Anuman App

@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 820" width="1160" height="820" style="background:#FAFAFA; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;">
+  <defs>
+    <marker id="arrow-black" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#111827"/>
+    </marker>
+    <marker id="arrow-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#9CA3AF"/>
+    </marker>
+  </defs>
+
+  <!-- Title -->
+  <text x="40" y="42" font-size="20" font-weight="700" fill="#111827">Concrete Cube Testing Module — Screen &amp; IS 456 / IS 516 Flow</text>
+  <text x="40" y="64" font-size="13" fill="#6B7280">Solid arrows: Cube sample lifecycle  |  Dashed arrows: IS Code rules engine, curing alerts, dashboard &amp; audit trail</text>
+
+  <!-- 1. Cast / Register Cube Sample (Green) -->
+  <rect x="60" y="105" width="250" height="80" rx="10" fill="#C8F7C5" stroke="#16A34A" stroke-width="2"/>
+  <text x="185" y="133" text-anchor="middle" font-size="16" font-weight="700" fill="#111827">Register Cube Sample</text>
+  <text x="185" y="153" text-anchor="middle" font-size="12" fill="#374151">WBS · Grade · Pour m³ · RMC/Site Mix</text>
+  <text x="185" y="170" text-anchor="middle" font-size="11" fill="#374151">Optional Cube IDs (e.g. PL78, PL79, PL80)</text>
+
+  <!-- 2. Curing & Schedule -->
+  <rect x="370" y="105" width="230" height="80" rx="10" fill="#FFFFFF" stroke="#9CA3AF" stroke-width="2"/>
+  <text x="485" y="133" text-anchor="middle" font-size="16" font-weight="700" fill="#111827">Curing Schedule</text>
+  <text x="485" y="153" text-anchor="middle" font-size="12" fill="#4B5563">7-Day · 14-Day · 28-Day Due Dates</text>
+  <text x="485" y="170" text-anchor="middle" font-size="11" fill="#4B5563">Curing → Due → Overdue Alerts</text>
+
+  <!-- Sidecar: IS 456:2000 & IS 516 Engine (Amber) -->
+  <rect x="780" y="95" width="340" height="160" rx="12" fill="#FFE0B2" stroke="#FB8C00" stroke-width="2.5"/>
+  <text x="950" y="126" text-anchor="middle" font-size="16" font-weight="700" fill="#111827">IS 456:2000 &amp; IS 516 Engine</text>
+  <text x="950" y="149" text-anchor="middle" font-size="12" fill="#374151">• 100mm / 150mm Cube Area &amp; kN → MPa</text>
+  <text x="950" y="169" text-anchor="middle" font-size="12" fill="#374151">• ±15% Individual Specimen Spread Check</text>
+  <text x="950" y="189" text-anchor="middle" font-size="12" fill="#374151">• 7d (≥65%) &amp; 14d (≥85%) Provisional Targets</text>
+  <text x="950" y="209" text-anchor="middle" font-size="12" fill="#374151">• 28d Group (fck + 3 / 0.825σ) &amp; Small Pour</text>
+  <text x="950" y="229" text-anchor="middle" font-size="12" fill="#374151">• Built-in IS Code Provision Reference Tab</text>
+
+  <!-- 3. Enter Test Results -->
+  <rect x="370" y="245" width="230" height="80" rx="10" fill="#FFFFFF" stroke="#0284C7" stroke-width="2"/>
+  <text x="485" y="273" text-anchor="middle" font-size="15" font-weight="700" fill="#111827">Enter Cube Test Results</text>
+  <text x="485" y="293" text-anchor="middle" font-size="12" fill="#4B5563">Cube 1/2/3 (with Cube ID in brackets)</text>
+  <text x="485" y="310" text-anchor="middle" font-size="11" fill="#4B5563">Load (kN) / MPa + Mandatory Report/Photo</text>
+
+  <!-- 4. Automated Evaluation -->
+  <rect x="370" y="385" width="230" height="72" rx="10" fill="#EEF2FF" stroke="#4F46E5" stroke-width="2"/>
+  <text x="485" y="413" text-anchor="middle" font-size="15" font-weight="700" fill="#111827">IS Code Evaluation</text>
+  <text x="485" y="433" text-anchor="middle" font-size="12" fill="#374151">7d/14d Provisional vs 28d Acceptance</text>
+
+  <!-- 5. Outcomes -->
+  <rect x="80" y="520" width="220" height="76" rx="10" fill="#DCFCE7" stroke="#16A34A" stroke-width="2"/>
+  <text x="190" y="550" text-anchor="middle" font-size="15" font-weight="700" fill="#14532D">Passed</text>
+  <text x="190" y="570" text-anchor="middle" font-size="12" fill="#166534">Meets 28-Day Criteria</text>
+  <text x="190" y="587" text-anchor="middle" font-size="11" fill="#166534">(Warning tag cleared on card)</text>
+
+  <rect x="370" y="520" width="230" height="76" rx="10" fill="#FEF3C7" stroke="#D97706" stroke-width="2"/>
+  <text x="485" y="550" text-anchor="middle" font-size="15" font-weight="700" fill="#92400E">Provisional / Retest</text>
+  <text x="485" y="570" text-anchor="middle" font-size="12" fill="#92400E">7d/14d Passed or Early Warning</text>
+  <text x="485" y="587" text-anchor="middle" font-size="11" fill="#92400E">(Await 28-Day Confirmation)</text>
+
+  <rect x="670" y="520" width="230" height="76" rx="10" fill="#FFDAD6" stroke="#BA1A1A" stroke-width="2"/>
+  <text x="785" y="550" text-anchor="middle" font-size="15" font-weight="700" fill="#93000A">Failed / Invalid</text>
+  <text x="785" y="570" text-anchor="middle" font-size="12" fill="#93000A">28d Fail or &gt;15% Spread</text>
+  <text x="785" y="587" text-anchor="middle" font-size="11" fill="#93000A">(Triggers Investigation)</text>
+
+  <!-- 6. Investigation & Final Decision -->
+  <rect x="670" y="655" width="230" height="76" rx="10" fill="#FFFFFF" stroke="#BA1A1A" stroke-width="2"/>
+  <text x="785" y="683" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">Core Test / NDT &amp; Final Decision</text>
+  <text x="785" y="702" text-anchor="middle" font-size="12" fill="#4B5563">Core ≥85% Avg / ≥75% Min</text>
+  <text x="785" y="719" text-anchor="middle" font-size="11" fill="#4B5563">Keep · Strengthen · Demolish</text>
+
+  <!-- 7. Dashboard & Reports -->
+  <rect x="120" y="655" width="280" height="76" rx="10" fill="#FFFFFF" stroke="#9CA3AF" stroke-width="2"/>
+  <text x="260" y="685" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">Cube Board &amp; Dashboard Insights</text>
+  <text x="260" y="705" text-anchor="middle" font-size="12" fill="#4B5563">Pass Rate · Due/Overdue · Grade Breakdown</text>
+
+  <!-- Arrows -->
+  <path d="M 310 145 L 370 145" fill="none" stroke="#111827" stroke-width="2.2" marker-end="url(#arrow-black)"/>
+  <path d="M 485 185 L 485 245" fill="none" stroke="#111827" stroke-width="2.2" marker-end="url(#arrow-black)"/>
+  <path d="M 485 325 L 485 385" fill="none" stroke="#111827" stroke-width="2.2" marker-end="url(#arrow-black)"/>
+
+  <!-- Eval -> Outcomes -->
+  <path d="M 410 457 L 410 488 L 190 488 L 190 520" fill="none" stroke="#111827" stroke-width="2" marker-end="url(#arrow-black)"/>
+  <path d="M 485 457 L 485 520" fill="none" stroke="#111827" stroke-width="2" marker-end="url(#arrow-black)"/>
+  <path d="M 560 457 L 560 488 L 785 488 L 785 520" fill="none" stroke="#111827" stroke-width="2" marker-end="url(#arrow-black)"/>
+
+  <!-- Failed -> Investigation -->
+  <path d="M 785 596 L 785 655" fill="none" stroke="#111827" stroke-width="2" marker-end="url(#arrow-black)"/>
+
+  <!-- Outcomes -> Dashboard -->
+  <path d="M 190 596 L 190 655" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arrow-gray)"/>
+  <path d="M 485 596 L 485 693 L 400 693" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arrow-gray)"/>
+
+  <!-- Sidecar dashed links -->
+  <path d="M 780 175 L 600 285" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-dasharray="5,5" marker-end="url(#arrow-gray)"/>
+  <path d="M 780 220 L 600 415" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-dasharray="5,5" marker-end="url(#arrow-gray)"/>
+</svg>

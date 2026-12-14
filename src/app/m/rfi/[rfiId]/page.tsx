@@ -26,6 +26,8 @@ export default function MobileRfiDecisionPage({
     currentUser,
     startReview,
     recordDecision,
+    addRfiComment,
+    hasProjectAccess,
     withdrawRfi,
   } = useApp();
 
@@ -34,6 +36,7 @@ export default function MobileRfiDecisionPage({
 
   const [decision, setDecision] = useState<DecisionOutcome>("Approved");
   const [remarks, setRemarks] = useState("");
+  const [directComment, setDirectComment] = useState("");
   const [qcPhotos, setQcPhotos] = useState<RfiAttachment[]>([]);
   const [error, setError] = useState("");
   const [msg, setMsg] = useState("");
@@ -74,9 +77,19 @@ export default function MobileRfiDecisionPage({
 
   const canDecide =
     (rfi.status === "Assigned" || rfi.status === "In Review") &&
-    ((currentUser.role === "qc_inspector" &&
-      rfi.assignedToPersonId === currentUser.id) ||
-      currentUser.role === "qc_lead");
+    (currentUser.role === "admin" ||
+      currentUser.role === "qc_lead" ||
+      currentUser.role === "pm_qc" ||
+      (currentUser.role === "qc_inspector" &&
+        rfi.assignedToPersonId === currentUser.id) ||
+      hasProjectAccess(rfi.projectId, "qcQueue", "edit"));
+
+  const canDirectComment =
+    currentUser.role === "admin" ||
+    currentUser.role === "pm_qc" ||
+    currentUser.role === "qc_lead" ||
+    hasProjectAccess(rfi.projectId, "qcQueue", "admin") ||
+    hasProjectAccess(rfi.projectId, "rfi", "admin");
 
   const handleQcPhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -345,6 +358,57 @@ export default function MobileRfiDecisionPage({
             </button>
           </div>
         )}
+
+        {/* Direct Senior Comments */}
+        <div className="bg-white border border-[#C4C5D7] rounded-[8px] p-3.5 space-y-2.5">
+          <div className="text-xs font-bold text-[#191C1E]">
+            Review Comments ({rfi.comments?.length ?? 0})
+          </div>
+          {(rfi.comments?.length ?? 0) > 0 && (
+            <div className="space-y-2">
+              {rfi.comments!.map((c) => (
+                <div
+                  key={c.id}
+                  className="p-2.5 rounded-[6px] bg-[#F7F9FB] border border-[#ECEEF0] text-xs space-y-0.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-[#191C1E]">{c.authorName}</span>
+                    <span className="font-mono-tabular text-[10px] text-[#747686]">
+                      {formatShortDateTime(c.createdAt)}
+                    </span>
+                  </div>
+                  <p className="text-[#191C1E]">{c.text}</p>
+                </div>
+              ))}
+            </div>
+          )}
+          {canDirectComment && (
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={directComment}
+                onChange={(e) => setDirectComment(e.target.value)}
+                placeholder="Add official comment..."
+                className="flex-1 px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const res = addRfiComment(rfi.id, directComment);
+                  if (!res.ok) {
+                    setError(res.error ?? "Failed to post comment");
+                    return;
+                  }
+                  setDirectComment("");
+                  setMsg("Comment posted.");
+                }}
+                className="px-3 py-2 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
+              >
+                Post
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </MobileShell>
   );

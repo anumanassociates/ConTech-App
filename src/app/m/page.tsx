@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import {
+  Box,
   Calendar,
   ChevronRight,
   ClipboardCheck,
@@ -14,9 +15,10 @@ import {
 import { MobileShell } from "@/components/MobileShell";
 import { useApp } from "@/lib/store/AppContext";
 import { computeRfiSla } from "@/lib/sla";
+import { getSampleDueSummary } from "@/lib/cubeRules";
 
 export default function MobileProjectHubPage() {
-  const { projects, projectMembers, rfis, currentUser, currentOrg } = useApp();
+  const { projects, projectMembers, rfis, cubeSamples, currentUser, currentOrg } = useApp();
   const allowedProjects = projects.filter(
     (p) =>
       currentUser?.role === "admin" ||
@@ -41,6 +43,12 @@ export default function MobileProjectHubPage() {
       (r.status === "Assigned" || r.status === "In Review") &&
       r.assignedToPersonId === currentUser?.id
   ).length;
+  const dueCubesCount = cubeSamples
+    .filter((s) => s.projectId === project?.id)
+    .filter((s) => {
+      const d = getSampleDueSummary(s);
+      return d.isDueToday || d.isOverdue;
+    }).length;
 
   return (
     <MobileShell
@@ -162,6 +170,26 @@ export default function MobileProjectHubPage() {
                 </div>
                 <div className="text-xs text-[#434655]">
                   {assignedToMeCount} inspection(s) ready for decision
+                </div>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[#747686]" />
+          </Link>
+
+          <Link
+            href={`/m/cubes?projectId=${project?.id}`}
+            className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4 flex items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-[6px] bg-[#E0F2FE] text-[#0C4A6E] flex items-center justify-center shrink-0">
+                <Box className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="font-headline font-bold text-sm text-[#191C1E]">
+                  Cube Tests
+                </div>
+                <div className="text-xs text-[#434655]">
+                  {dueCubesCount} due / overdue test(s)
                 </div>
               </div>
             </div>

@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { FileText, FolderTree, Users } from "lucide-react";
+import { Building2, FileText, FolderTree, Users } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
 
 import { useApp } from "@/lib/store/AppContext";
@@ -22,6 +22,12 @@ export default function EnginePage() {
       desc: "Manage employees, designations, invite codes, and active user access.",
       href: "/engine/people",
       icon: Users,
+    },
+    {
+      title: "Company Details",
+      desc: "Configure client company logo, name, address, and contact shown across the app.",
+      href: "/engine/company",
+      icon: Building2,
     },
     {
       title: "Forms",

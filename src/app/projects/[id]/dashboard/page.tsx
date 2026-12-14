@@ -6,6 +6,7 @@ import { useApp } from "@/lib/store/AppContext";
 import { computeRfiSla } from "@/lib/sla";
 import { canUserSeeRfi } from "@/lib/workflow";
 import { getProjectWbsStats, getRfiRollupBucket } from "@/lib/wbs";
+import { getSampleDueSummary } from "@/lib/cubeRules";
 
 export default function ProjectDashboardPage({
   params,
@@ -13,7 +14,7 @@ export default function ProjectDashboardPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
-  const { projects, rfis, wbsNodes, currentUser } = useApp();
+  const { projects, rfis, wbsNodes, cubeSamples, currentUser } = useApp();
   const [rollupDepth, setRollupDepth] = useState<1 | 2 | "leaf">(1);
   const project = projects.find((p) => p.id === id);
 
@@ -30,6 +31,95 @@ export default function ProjectDashboardPage({
   const scoped = rfis.filter(
     (r) => r.projectId === id && canUserSeeRfi(r, currentUser, currentUser.role)
   );
+
+  // Cube Testing Analytics (respecting contractor isolation)
+  const isContractor =
+    currentUser.role === "contractor_engineer" ||
+    currentUser.role === "pm_contractor";
+  const scopedCubes = cubeSamples
+    .filter((s) => s.projectId === id)
+    .filter((s) =>
+      isContractor ? s.contractorOrgId === currentUser.orgId : true
+    );
+  const cubesLinkedPct =
+    scopedCubes.length > 0
+      ? Math.round(
+          (scopedCubes.filter((s) => !s.noRfiFlag).length / scopedCubes.length) *
+            100
+        )
+      : 0;
+  const cubesDueOrOverdue = scopedCubes.filter((s) => {
+    const d = getSampleDueSummary(s, Date.now());
+    return d.isDueToday || d.isOverdue;
+  }).length;
+  const cubesPassed = scopedCubes.filter((s) => s.status === "Passed").length;
+  const cubesClosed28 = scopedCubes.filter(
+    (s) =>
+      s.status === "Passed" ||
+      s.status === "Failed / Invalid" ||
+      s.status === "Core test" ||
+      s.status === "Final review"
+  ).length;
+  const cubePassRate =
+    cubesClosed28 > 0 ? Math.round((cubesPassed / cubesClosed28) * 100) : 0;
+  const cubesActionRequired = scopedCubes.filter(
+    (s) =>
+      s.status === "Failed / Invalid" ||
+      s.status === "Core test" ||
+      s.status === "Final review"
+  ).length;
+
+  const cubeStatusBuckets = [
+    {
+      label: "Curing",
+      count: scopedCubes.filter(
+        (s) => getSampleDueSummary(s).displayStatus === "Curing"
+      ).length,
+      color: "bg-[#0369A1]",
+    },
+    {
+      label: "Due / Overdue",
+      count: cubesDueOrOverdue,
+      color: "bg-[#B45309]",
+    },
+    {
+      label: "Provisional",
+      count: scopedCubes.filter((s) => s.status === "Provisional").length,
+      color: "bg-[#0037B0]",
+    },
+    {
+      label: "Passed",
+      count: cubesPassed,
+      color: "bg-[#15803D]",
+    },
+    {
+      label: "Failed / Core / Final",
+      count: cubesActionRequired,
+      color: "bg-[#BA1A1A]",
+    },
+  ];
+  const maxCubeBucket = Math.max(1, ...cubeStatusBuckets.map((b) => b.count));
+
+  const gradeStatsMap = new Map<
+    string,
+    { fck: number; sum28: number; count28: number; totalSamples: number }
+  >();
+  scopedCubes.forEach((s) => {
+    const entry = gradeStatsMap.get(s.grade) ?? {
+      fck: s.fck,
+      sum28: 0,
+      count28: 0,
+      totalSamples: 0,
+    };
+    entry.totalSamples += 1;
+    const r28 = s.results.find((r) => r.ageDays === 28);
+    if (r28) {
+      entry.sum28 += r28.averageMpa;
+      entry.count28 += 1;
+    }
+    gradeStatsMap.set(s.grade, entry);
+  });
+  const gradeStatsRows = Array.from(gradeStatsMap.entries());
 
   // 1. KPI metrics
   const r1Decided = scoped.filter((r) => {
@@ -422,6 +512,130 @@ export default function ProjectDashboardPage({
                   {slaHealth.completed}
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Cube Testing Insights & Analytics */}
+        <div className="pt-4 border-t border-[#C4C5D7] space-y-4">
+          <div>
+            <h2 className="font-headline font-bold text-xl text-[#191C1E]">
+              Concrete Cube Testing Insights
+            </h2>
+            <p className="text-xs text-[#434655]">
+              Sample compliance, due/overdue tests, and 28-day strength performance by grade
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-5">
+              <div className="text-xs font-bold text-[#434655]">Total Cube Samples</div>
+              <div className="font-headline font-bold text-3xl text-[#191C1E] mt-1">
+                {scopedCubes.length}
+              </div>
+              <div className="text-[11px] text-[#747686] mt-1">
+                {cubesLinkedPct}% linked to Pour RFI
+              </div>
+            </div>
+            <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-5">
+              <div className="text-xs font-bold text-[#434655]">28-Day Pass Rate</div>
+              <div className="font-headline font-bold text-3xl text-[#15803D] mt-1">
+                {cubePassRate}%
+              </div>
+              <div className="text-[11px] text-[#747686] mt-1">
+                {cubesPassed} of {cubesClosed28} evaluated
+              </div>
+            </div>
+            <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-5">
+              <div className="text-xs font-bold text-[#434655]">Due / Overdue Tests</div>
+              <div className="font-headline font-bold text-3xl text-[#B45309] mt-1">
+                {cubesDueOrOverdue}
+              </div>
+              <div className="text-[11px] text-[#747686] mt-1">
+                Awaiting lab entry
+              </div>
+            </div>
+            <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-5">
+              <div className="text-xs font-bold text-[#434655]">Head Review / Core</div>
+              <div className="font-headline font-bold text-3xl text-[#BA1A1A] mt-1">
+                {cubesActionRequired}
+              </div>
+              <div className="text-[11px] text-[#747686] mt-1">
+                Failed, Invalid, or Core test
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-5 space-y-4">
+              <div>
+                <h3 className="font-headline font-bold text-base text-[#191C1E]">
+                  Cube Status Distribution
+                </h3>
+                <p className="text-xs text-[#434655]">
+                  Samples across curing, due, provisional, passed, and investigation stages
+                </p>
+              </div>
+              <div className="space-y-2.5">
+                {cubeStatusBuckets.map((b) => (
+                  <div key={b.label} className="space-y-1">
+                    <div className="flex justify-between text-xs font-bold">
+                      <span className="text-[#191C1E]">{b.label}</span>
+                      <span className="font-mono-tabular text-[#434655]">{b.count}</span>
+                    </div>
+                    <div className="h-3.5 w-full rounded-[4px] bg-[#ECEEF0] overflow-hidden">
+                      <div
+                        className={`h-full ${b.color}`}
+                        style={{ width: `${(b.count / maxCubeBucket) * 100}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-5 space-y-4">
+              <div>
+                <h3 className="font-headline font-bold text-base text-[#191C1E]">
+                  Grade-wise Mean 28-Day Strength vs. fck
+                </h3>
+                <p className="text-xs text-[#434655]">
+                  Actual 28-day sample mean (MPa) compared to characteristic strength
+                </p>
+              </div>
+              {gradeStatsRows.length === 0 ? (
+                <div className="text-xs text-[#747686]">No cube samples registered yet.</div>
+              ) : (
+                <div className="space-y-3">
+                  {gradeStatsRows.map(([gr, st]) => {
+                    const mean28 =
+                      st.count28 > 0 ? Math.round((st.sum28 / st.count28) * 10) / 10 : null;
+                    const maxScale = Math.max(st.fck + 15, mean28 ?? 0);
+                    return (
+                      <div key={gr} className="space-y-1">
+                        <div className="flex justify-between text-xs font-bold">
+                          <span>
+                            {gr} ({st.totalSamples} sample{st.totalSamples > 1 ? "s" : ""})
+                          </span>
+                          <span className="font-mono-tabular text-[#434655]">
+                            {mean28 !== null ? `${mean28} MPa` : "Pending 28d"} · fck {st.fck} MPa
+                          </span>
+                        </div>
+                        <div className="h-4 w-full rounded-[4px] bg-[#ECEEF0] overflow-hidden relative">
+                          {mean28 !== null && (
+                            <div
+                              className={`h-full ${
+                                mean28 >= st.fck ? "bg-[#15803D]" : "bg-[#BA1A1A]"
+                              }`}
+                              style={{ width: `${Math.min(100, (mean28 / maxScale) * 100)}%` }}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         </div>

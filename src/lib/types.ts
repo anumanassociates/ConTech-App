@@ -2,11 +2,55 @@ export type OrgType = "contractor" | "qc_team";
 
 export type UserRole =
   | "contractor_engineer"
+  | "employee"
   | "qc_lead"
   | "qc_inspector"
   | "pm_qc"
   | "pm_contractor"
   | "admin";
+
+export type GroupPermissionAction = "create" | "view" | "edit" | "delete" | "admin";
+
+export type ProjectModuleKey = "projectSetup" | "rfi" | "cube" | "qcQueue";
+
+export interface ProjectGroupPermissions {
+  create: boolean;
+  view: boolean;
+  edit: boolean;
+  delete: boolean;
+  admin: boolean;
+}
+
+export interface ProjectGroupModules {
+  projectSetup: boolean;
+  rfi: boolean;
+  cube: boolean;
+  qcQueue: boolean;
+}
+
+export type PermissionNodeKey =
+  | "projectSetup.wbs"
+  | "projectSetup.people"
+  | "projectSetup.qualitySla"
+  | "quality.rfi"
+  | "quality.cube"
+  | "quality.qcQueue"
+  | "dashboard.analytics";
+
+export type ProjectGroupMatrix = Partial<
+  Record<PermissionNodeKey, ProjectGroupPermissions>
+>;
+
+export interface ProjectGroup {
+  id: string;
+  projectId: string;
+  name: string;
+  description?: string;
+  permissions: ProjectGroupPermissions;
+  modules: ProjectGroupModules;
+  matrix?: ProjectGroupMatrix;
+  createdAt?: string;
+}
 
 export type RfiStatus =
   | "Draft"
@@ -34,6 +78,9 @@ export interface Organization {
   id: string;
   name: string;
   type: OrgType;
+  logoUrl?: string;
+  address?: string;
+  contact?: string;
 }
 
 export type Department =
@@ -112,6 +159,8 @@ export interface ProjectMember {
   projectId: string;
   personId: string;
   role: UserRole;
+  groupId?: string;
+  groupIds?: string[];
   discipline?: string;
   active: boolean;
 }
@@ -175,7 +224,8 @@ export interface RfiAuditEvent {
     | "Review started"
     | "Decision"
     | "Withdrawn"
-    | "Revoked";
+    | "Revoked"
+    | "Comment";
   actorId: string;
   actorName: string;
   actorRole: UserRole;
@@ -226,6 +276,15 @@ export interface RfiRevision {
   isLocked: boolean;
 }
 
+export interface RfiComment {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorRole: UserRole;
+  text: string;
+  createdAt: string;
+}
+
 export interface RfiRecord {
   id: string;
   projectId: string;
@@ -240,6 +299,7 @@ export interface RfiRecord {
   status: RfiStatus;
   revisions: RfiRevision[];
   auditLog: RfiAuditEvent[];
+  comments?: RfiComment[];
   createdAt: string;
   updatedAt: string;
 }
@@ -251,4 +311,145 @@ export interface Delegation {
   toPersonId: string;
   startDate: string;
   endDate: string;
+}
+
+// ============================================================================
+// CUBE TESTING MODULE TYPES (PRD: Cube Testing v0.1)
+// ============================================================================
+
+export type CubeSampleStatus =
+  | "Curing"
+  | "Due"
+  | "Overdue"
+  | "Provisional"
+  | "Passed"
+  | "Failed / Invalid"
+  | "Core test"
+  | "Final review";
+
+export type CubeAgeDays = 7 | 14 | 28;
+
+export type CubeFinalDecision = "Keep" | "Strengthen" | "Demolish";
+
+export interface CubeSettings {
+  id: string;
+  projectId: string;
+  cubeSizeMm: 100 | 150;
+  target7dPct: number; // default 65% of fck
+  target14dPct: number; // default 85% of fck
+  groupingMode: string;
+  ruleVersion: string;
+  labs: string[];
+  sigmaOverrides: Record<string, number>;
+}
+
+export interface CubeSpecimen {
+  cubeNo: 1 | 2 | 3;
+  loadKn?: number;
+  sizeMm: number;
+  weightKg?: number;
+  strengthMpa: number;
+}
+
+export interface CubeResult {
+  id: string;
+  sampleId: string;
+  ageDays: CubeAgeDays;
+  testDate: string;
+  averageMpa: number;
+  isValid: boolean;
+  isLate: boolean;
+  labType: string;
+  attachments: RfiAttachment[];
+  enteredByPersonId?: string;
+  enteredByName: string;
+  isLocked: boolean;
+  specimens: CubeSpecimen[];
+}
+
+export interface CubeEvaluation {
+  id: string;
+  sampleId: string;
+  evalScope: "7d" | "14d" | "28d_individual" | "28d_group" | "28d_small_pour" | "core";
+  groupSampleIds: string[];
+  ruleVersion: string;
+  requiredLimitMpa: number;
+  actualMeanMpa: number;
+  outcome: string;
+  notes?: string;
+  evaluatedAt: string;
+}
+
+export interface CubeInvestigation {
+  id: string;
+  sampleId: string;
+  investigationType: "Core test" | "Non-destructive / Other";
+  orderedByPersonId?: string;
+  orderedByName: string;
+  orderReason: string;
+  orderedAt: string;
+  coreValues: number[];
+  coreMeanMpa?: number;
+  corePassed?: boolean;
+  coreReport?: RfiAttachment;
+  finalDecision?: CubeFinalDecision;
+  finalReason?: string;
+  consultantAdvice?: RfiAttachment;
+  decidedByName?: string;
+  decidedAt?: string;
+  isLocked: boolean;
+}
+
+export interface CubeAuditEvent {
+  id: string;
+  sampleId: string;
+  eventType: string;
+  actorId?: string;
+  actorName: string;
+  actorRole: UserRole;
+  serverTime: string;
+  reason?: string;
+  oldValues?: Record<string, unknown>;
+  newValues?: Record<string, unknown>;
+  details?: string;
+}
+
+export interface CubeSample {
+  id: string;
+  cubeId: string; // e.g. CUBE-0001
+  projectId: string;
+  contractorOrgId: string;
+  contractorOrgName: string;
+  rfiId?: string;
+  rfiNumber?: string;
+  noRfiFlag: boolean;
+  wbsNodeId?: string;
+  wbsPath: string;
+  element: string;
+  subLocation: string;
+  grade: string; // M15, M20, M25, M30, M35, M40, M45, M50, M60
+  fck: number;
+  pourVolumeM3: number;
+  mixSource: "RMC Supplier" | "Site Mix";
+  supplierName: string;
+  challanNo: string;
+  cementType: string;
+  castingAt: string;
+  slumpMm?: number;
+  labType: string;
+  cubeLabels?: string[]; // Optional labels for Cube 1, 2, 3 (e.g. ["PL78", "PL 79", "PL 80"])
+  castingPhoto?: RfiAttachment;
+  status: CubeSampleStatus;
+  tags: string[]; // e.g. ["Strength not yet achieved"]
+  due7d: string;
+  due14d: string;
+  due28d: string;
+  createdByPersonId?: string;
+  createdByName: string;
+  createdAt: string;
+  updatedAt: string;
+  results: CubeResult[];
+  evaluations: CubeEvaluation[];
+  investigations: CubeInvestigation[];
+  auditLog: CubeAuditEvent[];
 }

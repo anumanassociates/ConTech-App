@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 840" width="1160" height="840" style="background:#FAFAFA; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;">
+  <defs>
+    <marker id="arrow-black" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#111827"/>
+    </marker>
+    <marker id="arrow-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#9CA3AF"/>
+    </marker>
+  </defs>
+
+  <!-- Title -->
+  <text x="40" y="42" font-size="20" font-weight="700" fill="#111827">Anuman QC App — Master Software Flow Diagram</text>
+  <text x="40" y="64" font-size="13" fill="#6B7280">Solid arrows: Primary navigation &amp; module flow  |  Dashed arrows: RBAC, SLA clocks, Audit &amp; Supabase Cloud Sync</text>
+
+  <!-- 1. Login / Invite (Green) -->
+  <rect x="280" y="95" width="240" height="60" rx="10" fill="#C8F7C5" stroke="#16A34A" stroke-width="2"/>
+  <text x="400" y="121" text-anchor="middle" font-size="16" font-weight="700" fill="#111827">Login / Invite Sign Up</text>
+  <text x="400" y="141" text-anchor="middle" font-size="12" fill="#374151">Supabase Auth · Invite Codes</text>
+
+  <!-- 2. Project Hub -->
+  <rect x="280" y="195" width="240" height="60" rx="10" fill="#FFFFFF" stroke="#9CA3AF" stroke-width="2"/>
+  <text x="400" y="221" text-anchor="middle" font-size="16" font-weight="700" fill="#111827">Project Hub</text>
+  <text x="400" y="241" text-anchor="middle" font-size="12" fill="#4B5563">Assigned Projects · Empty State if unassigned</text>
+
+  <!-- 3. Always-active Sidecar (Amber) -->
+  <rect x="780" y="95" width="340" height="150" rx="12" fill="#FFE0B2" stroke="#FB8C00" stroke-width="2.5"/>
+  <text x="950" y="126" text-anchor="middle" font-size="16" font-weight="700" fill="#111827">RBAC, Audit &amp; Sync Engine</text>
+  <text x="950" y="148" text-anchor="middle" font-size="12" fill="#374151">Always active across Web &amp; Mobile:</text>
+  <text x="950" y="170" text-anchor="middle" font-size="12" fill="#374151">• Global Admin bypass &amp; Multi-Group Union</text>
+  <text x="950" y="190" text-anchor="middle" font-size="12" fill="#374151">• SLA Clocks &amp; Daily Cube Due Alerts</text>
+  <text x="950" y="210" text-anchor="middle" font-size="12" fill="#374151">• Append-only Audit Trail &amp; RLS Policies</text>
+  <text x="950" y="230" text-anchor="middle" font-size="12" fill="#374151">• Client Logo &amp; Company Branding</text>
+
+  <!-- 4. Engine (Left) -->
+  <rect x="40" y="330" width="230" height="84" rx="10" fill="#EEF2FF" stroke="#4F46E5" stroke-width="2"/>
+  <text x="155" y="358" text-anchor="middle" font-size="15" font-weight="700" fill="#111827">Engine (Org Master)</text>
+  <text x="155" y="378" text-anchor="middle" font-size="12" fill="#374151">• Company Details &amp; Logo</text>
+  <text x="155" y="396" text-anchor="middle" font-size="12" fill="#374151">• Company People (Admin/Ctr/Emp)</text>
+
+  <!-- 5. Project Setup (Center-Left) -->
+  <rect x="300" y="330" width="230" height="84" rx="10" fill="#FFFFFF" stroke="#9CA3AF" stroke-width="2"/>
+  <text x="415" y="358" text-anchor="middle" font-size="15" font-weight="700" fill="#111827">Project Setup</text>
+  <text x="415" y="378" text-anchor="middle" font-size="12" fill="#4B5563">• WBS Tree &amp; Matrix (L1–L6)</text>
+  <text x="415" y="396" text-anchor="middle" font-size="12" fill="#4B5563">• Groups Matrix &amp; User Permissions</text>
+
+  <!-- 6. Site Data -> Quality Container -->
+  <rect x="40" y="475" width="690" height="190" rx="12" fill="#F0F9FF" stroke="#0284C7" stroke-width="2" stroke-dasharray="6,4"/>
+  <text x="60" y="502" font-size="14" font-weight="700" fill="#0369A1">Site Data → Quality</text>
+
+  <!-- 6a. RFI Module -->
+  <rect x="65" y="520" width="200" height="115" rx="10" fill="#FFFFFF" stroke="#0284C7" stroke-width="2"/>
+  <text x="165" y="550" text-anchor="middle" font-size="15" font-weight="700" fill="#111827">RFI Module</text>
+  <text x="165" y="572" text-anchor="middle" font-size="12" fill="#4B5563">Raise · Submit · Review</text>
+  <text x="165" y="590" text-anchor="middle" font-size="12" fill="#4B5563">Approve / Return / Reject</text>
+  <text x="165" y="614" text-anchor="middle" font-size="11" font-weight="600" fill="#0284C7">(See RFI_Flow_Diagram.svg)</text>
+
+  <!-- 6b. QC Lead Queue -->
+  <rect x="290" y="520" width="195" height="115" rx="10" fill="#FFFFFF" stroke="#0284C7" stroke-width="2"/>
+  <text x="387" y="550" text-anchor="middle" font-size="15" font-weight="700" fill="#111827">QC Lead Queue</text>
+  <text x="387" y="572" text-anchor="middle" font-size="12" fill="#4B5563">Assign QC Inspectors</text>
+  <text x="387" y="590" text-anchor="middle" font-size="12" fill="#4B5563">Direct Admin / PM Comments</text>
+  <text x="387" y="610" text-anchor="middle" font-size="12" fill="#4B5563">Role Delegation</text>
+
+  <!-- 6c. Cube Testing Module -->
+  <rect x="510" y="520" width="200" height="115" rx="10" fill="#FFFFFF" stroke="#0284C7" stroke-width="2"/>
+  <text x="610" y="550" text-anchor="middle" font-size="15" font-weight="700" fill="#111827">Cube Testing Module</text>
+  <text x="610" y="572" text-anchor="middle" font-size="12" fill="#4B5563">Cast · 7d/14d/28d Tests</text>
+  <text x="610" y="590" text-anchor="middle" font-size="12" fill="#4B5563">IS 456 / IS 516 Evaluation</text>
+  <text x="610" y="614" text-anchor="middle" font-size="11" font-weight="600" fill="#0284C7">(See Cube_Flow_Diagram.svg)</text>
+
+  <!-- 7. Dashboard & Analytics -->
+  <rect x="780" y="475" width="340" height="120" rx="10" fill="#FFFFFF" stroke="#9CA3AF" stroke-width="2"/>
+  <text x="950" y="505" text-anchor="middle" font-size="16" font-weight="700" fill="#111827">Dashboard &amp; Analytics</text>
+  <text x="950" y="530" text-anchor="middle" font-size="12" fill="#4B5563">• RFI Aging, Location &amp; Activity Status</text>
+  <text x="950" y="550" text-anchor="middle" font-size="12" fill="#4B5563">• Cube Pass Rate, Due/Overdue &amp; Grade Split</text>
+  <text x="950" y="570" text-anchor="middle" font-size="12" fill="#4B5563">• SLA Compliance &amp; Alerts</text>
+
+  <!-- 8. Web & Mobile Shells (Bottom) -->
+  <rect x="200" y="725" width="260" height="58" rx="10" fill="#FFFFFF" stroke="#9CA3AF" stroke-width="2"/>
+  <text x="330" y="751" text-anchor="middle" font-size="15" font-weight="700" fill="#111827">Web App (Desktop)</text>
+  <text x="330" y="770" text-anchor="middle" font-size="12" fill="#4B5563">Setup · Queues · Dashboards · Admin</text>
+
+  <rect x="520" y="725" width="260" height="58" rx="10" fill="#FFFFFF" stroke="#9CA3AF" stroke-width="2"/>
+  <text x="650" y="751" text-anchor="middle" font-size="15" font-weight="700" fill="#111827">Mobile App (/m)</text>
+  <text x="650" y="770" text-anchor="middle" font-size="12" fill="#4B5563">Field Capture · Inspections · Cube Entry</text>
+
+  <!-- ==================== ARROWS ==================== -->
+  <!-- Login -> Project Hub -->
+  <path d="M 400 155 L 400 195" fill="none" stroke="#111827" stroke-width="2.2" marker-end="url(#arrow-black)"/>
+  <!-- Project Hub -> Engine -->
+  <path d="M 320 255 L 320 290 L 155 290 L 155 330" fill="none" stroke="#111827" stroke-width="2.2" marker-end="url(#arrow-black)"/>
+  <!-- Project Hub -> Project Setup -->
+  <path d="M 415 255 L 415 330" fill="none" stroke="#111827" stroke-width="2.2" marker-end="url(#arrow-black)"/>
+  <!-- Project Setup -> Site Data Quality -->
+  <path d="M 415 414 L 415 475" fill="none" stroke="#111827" stroke-width="2.2" marker-end="url(#arrow-black)"/>
+  <!-- RFI <-> QC Queue -->
+  <path d="M 265 577 L 290 577" fill="none" stroke="#111827" stroke-width="2" marker-end="url(#arrow-black)"/>
+  <!-- RFI <-> Cube (linked by WBS/Pour) -->
+  <path d="M 485 577 L 510 577" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arrow-gray)"/>
+  <!-- Site Data -> Dashboard -->
+  <path d="M 730 535 L 780 535" fill="none" stroke="#111827" stroke-width="2.2" marker-end="url(#arrow-black)"/>
+  <!-- Quality -> Web & Mobile -->
+  <path d="M 330 665 L 330 725" fill="none" stroke="#111827" stroke-width="2" marker-end="url(#arrow-black)"/>
+  <path d="M 610 665 L 610 725" fill="none" stroke="#111827" stroke-width="2" marker-end="url(#arrow-black)"/>
+
+  <!-- Sidecar dashed links -->
+  <path d="M 780 170 L 520 225" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-dasharray="5,5" marker-end="url(#arrow-gray)"/>
+  <path d="M 950 245 L 950 475" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-dasharray="5,5" marker-end="url(#arrow-gray)"/>
+  <path d="M 780 210 L 530 355" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-dasharray="5,5" marker-end="url(#arrow-gray)"/>
+</svg>

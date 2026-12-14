@@ -32,7 +32,7 @@ export function MobileShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { isCloudConnected, currentUser, people, rfis, signInAsPerson, signOut } = useApp();
+  const { isCloudConnected, currentUser, orgs, people, rfis, signInAsPerson, signOut } = useApp();
   const [showAlerts, setShowAlerts] = useState(false);
   const [showUsers, setShowUsers] = useState(false);
 
@@ -87,17 +87,32 @@ export function MobileShell({
         {/* Sticky Top Header */}
         <header className="no-print sticky top-0 z-30 bg-[#FFFFFF] border-b border-[#C4C5D7] px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
-            {backHref && (
+            {backHref ? (
               <Link
                 href={backHref}
                 className="p-1.5 -ml-1.5 rounded-[6px] text-[#191C1E] hover:bg-[#F2F4F6]"
               >
                 <ArrowLeft className="w-5 h-5" />
               </Link>
+            ) : (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src="/anuman-logo.png"
+                alt="Anuman"
+                className="w-7 h-7 object-contain shrink-0"
+              />
             )}
             <div className="min-w-0">
-              <div className="font-headline font-bold text-base text-[#191C1E] truncate">
-                {title}
+              <div className="font-headline font-bold text-base text-[#191C1E] truncate flex items-center gap-2">
+                <span>{title}</span>
+                {orgs[0]?.logoUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={orgs[0].logoUrl}
+                    alt={orgs[0].name}
+                    className="h-5 max-w-[72px] object-contain"
+                  />
+                )}
               </div>
               {subtitle && (
                 <div className="text-[11px] text-[#434655] truncate">{subtitle}</div>

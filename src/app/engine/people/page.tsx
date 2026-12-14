@@ -2,10 +2,10 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { ChevronRight, KeyRound, Plus, X } from "lucide-react";
+import { ChevronRight, KeyRound, Pencil, Plus, X } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
 import { useApp } from "@/lib/store/AppContext";
-import { Department, UserRole } from "@/lib/types";
+import { CompanyPerson, Department, UserRole } from "@/lib/types";
 
 const DEPARTMENTS: Department[] = [
   "Architect",
@@ -28,10 +28,12 @@ export default function EngineCompanyPeoplePage() {
     inviteCodes,
     currentUser,
     addPerson,
+    updatePerson,
     togglePersonStatus,
     createInviteCode,
   } = useApp();
   const [showAdd, setShowAdd] = useState(false);
+  const [editingPerson, setEditingPerson] = useState<CompanyPerson | null>(null);
   const [showInvite, setShowInvite] = useState(false);
   const [inviteBanner, setInviteBanner] = useState("");
 
@@ -44,7 +46,7 @@ export default function EngineCompanyPeoplePage() {
   const [designation, setDesignation] = useState("Engineer");
   const [department, setDepartment] = useState<Department>("Contractor");
   const [orgId, setOrgId] = useState("");
-  const [role, setRole] = useState<UserRole>("contractor_engineer");
+  const [role, setRole] = useState<UserRole>("employee");
 
   const [invProjectId, setInvProjectId] = useState("");
   const [invOrgId, setInvOrgId] = useState("");
@@ -89,6 +91,34 @@ export default function EngineCompanyPeoplePage() {
     setPhone("");
     setEmail("");
     setInitialPassword("");
+  };
+
+  const formatCompanyRole = (r: UserRole) => {
+    if (r === "admin") return "Admin";
+    if (r === "contractor_engineer" || r === "pm_contractor") return "Contractor";
+    return "Employee";
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPerson) return;
+    const res = await updatePerson(editingPerson.id, {
+      orgId: editingPerson.orgId,
+      employeeId: editingPerson.employeeId,
+      firstName: editingPerson.firstName,
+      lastName: editingPerson.lastName,
+      phone: editingPerson.phone,
+      email: editingPerson.email,
+      designation: editingPerson.designation,
+      department: editingPerson.department,
+      role: editingPerson.role,
+    });
+    if (!res.ok) {
+      setInviteBanner(`Could not update person: ${res.error}`);
+    } else {
+      setInviteBanner(`Updated ${editingPerson.firstName} ${editingPerson.lastName}.`);
+    }
+    setEditingPerson(null);
   };
 
   return (
@@ -150,6 +180,7 @@ export default function EngineCompanyPeoplePage() {
                 <th className="py-3 px-4">Mail ID</th>
                 <th className="py-3 px-4">Designation</th>
                 <th className="py-3 px-4">Department</th>
+                <th className="py-3 px-4">Role</th>
                 <th className="py-3 px-4">Status</th>
                 {currentUser?.role === "admin" && (
                   <th className="py-3 px-4 text-right">Admin Action</th>
@@ -173,6 +204,11 @@ export default function EngineCompanyPeoplePage() {
                     </span>
                   </td>
                   <td className="py-3 px-4">
+                    <span className="inline-flex px-2 py-0.5 rounded-[4px] text-[11px] font-bold bg-[#EEF2FF] text-[#0037B0] border border-[#C7D2FE]">
+                      {formatCompanyRole(p.role)}
+                    </span>
+                  </td>
+                  <td className="py-3 px-4">
                     <span
                       className={`inline-flex px-2 py-0.5 rounded-[4px] text-[11px] font-bold ${
                         p.status === "Active"
@@ -184,7 +220,15 @@ export default function EngineCompanyPeoplePage() {
                     </span>
                   </td>
                   {currentUser?.role === "admin" && (
-                    <td className="py-3 px-4 text-right">
+                    <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => setEditingPerson(p)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[4px] text-[11px] font-bold border border-[#C4C5D7] text-[#191C1E] hover:bg-[#F2F4F6]"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        Edit
+                      </button>
                       <button
                         type="button"
                         onClick={() => togglePersonStatus(p.id)}
@@ -212,7 +256,35 @@ export default function EngineCompanyPeoplePage() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {inviteCodes.map((c) => {
               const org = orgs.find((o) => o.id === c.orgId);
-              return (
+              const formatCompanyRole = (r: UserRole) => {
+    if (r === "admin") return "Admin";
+    if (r === "contractor_engineer" || r === "pm_contractor") return "Contractor";
+    return "Employee";
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingPerson) return;
+    const res = await updatePerson(editingPerson.id, {
+      orgId: editingPerson.orgId,
+      employeeId: editingPerson.employeeId,
+      firstName: editingPerson.firstName,
+      lastName: editingPerson.lastName,
+      phone: editingPerson.phone,
+      email: editingPerson.email,
+      designation: editingPerson.designation,
+      department: editingPerson.department,
+      role: editingPerson.role,
+    });
+    if (!res.ok) {
+      setInviteBanner(`Could not update person: ${res.error}`);
+    } else {
+      setInviteBanner(`Updated ${editingPerson.firstName} ${editingPerson.lastName}.`);
+    }
+    setEditingPerson(null);
+  };
+
+  return (
                 <div
                   key={c.id}
                   className="p-3 rounded-[6px] border border-[#C4C5D7] bg-[#F7F9FB] flex items-center justify-between"
@@ -312,18 +384,7 @@ export default function EngineCompanyPeoplePage() {
                   Recommended: set an initial password so the user can sign in immediately without waiting for email.
                 </p>
               </div>
-              <div className="grid grid-cols-3 gap-2.5">
-                <select
-                  value={resolvedOrgId}
-                  onChange={(e) => setOrgId(e.target.value)}
-                  className="px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs bg-white"
-                >
-                  {orgs.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.name}
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-2 gap-2.5">
                 <select
                   value={department}
                   onChange={(e) => setDepartment(e.target.value as Department)}
@@ -340,11 +401,9 @@ export default function EngineCompanyPeoplePage() {
                   onChange={(e) => setRole(e.target.value as UserRole)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs bg-white"
                 >
-                  <option value="contractor_engineer">Contractor Engineer</option>
-                  <option value="qc_inspector">QC Inspector</option>
-                  <option value="qc_lead">QC Lead</option>
-                  <option value="pm_qc">PM (QC Side)</option>
                   <option value="admin">Admin</option>
+                  <option value="contractor_engineer">Contractor</option>
+                  <option value="employee">Employee</option>
                 </select>
               </div>
               <div className="flex justify-end gap-2 pt-2">
@@ -360,6 +419,135 @@ export default function EngineCompanyPeoplePage() {
                   className="px-4 py-2 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
                 >
                   Save Person
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Person Modal */}
+      {editingPerson && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+          <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] max-w-md w-full p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-headline font-bold text-lg">Edit Person</h3>
+              <button type="button" onClick={() => setEditingPerson(null)}>
+                <X className="w-5 h-5 text-[#747686]" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEdit} className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <input
+                  required
+                  placeholder="Employee ID"
+                  value={editingPerson.employeeId}
+                  onChange={(e) =>
+                    setEditingPerson({ ...editingPerson, employeeId: e.target.value })
+                  }
+                  className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+                />
+                <input
+                  required
+                  placeholder="Designation"
+                  value={editingPerson.designation}
+                  onChange={(e) =>
+                    setEditingPerson({ ...editingPerson, designation: e.target.value })
+                  }
+                  className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <input
+                  required
+                  placeholder="First Name"
+                  value={editingPerson.firstName}
+                  onChange={(e) =>
+                    setEditingPerson({ ...editingPerson, firstName: e.target.value })
+                  }
+                  className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+                />
+                <input
+                  required
+                  placeholder="Last Name"
+                  value={editingPerson.lastName}
+                  onChange={(e) =>
+                    setEditingPerson({ ...editingPerson, lastName: e.target.value })
+                  }
+                  className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+                />
+              </div>
+              <input
+                required
+                placeholder="Contact"
+                value={editingPerson.phone}
+                onChange={(e) =>
+                  setEditingPerson({ ...editingPerson, phone: e.target.value })
+                }
+                className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+              />
+              <input
+                required
+                type="email"
+                placeholder="Mail ID"
+                value={editingPerson.email}
+                onChange={(e) =>
+                  setEditingPerson({ ...editingPerson, email: e.target.value })
+                }
+                className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+              />
+              <div className="grid grid-cols-2 gap-2.5">
+                <select
+                  value={editingPerson.department}
+                  onChange={(e) =>
+                    setEditingPerson({
+                      ...editingPerson,
+                      department: e.target.value as Department,
+                    })
+                  }
+                  className="px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs bg-white"
+                >
+                  {DEPARTMENTS.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={
+                    editingPerson.role === "admin"
+                      ? "admin"
+                      : editingPerson.role === "contractor_engineer" ||
+                          editingPerson.role === "pm_contractor"
+                        ? "contractor_engineer"
+                        : "employee"
+                  }
+                  onChange={(e) =>
+                    setEditingPerson({
+                      ...editingPerson,
+                      role: e.target.value as UserRole,
+                    })
+                  }
+                  className="px-2.5 py-2 rounded-[6px] border border-[#C4C5D7] text-xs bg-white"
+                >
+                  <option value="admin">Admin</option>
+                  <option value="contractor_engineer">Contractor</option>
+                  <option value="employee">Employee</option>
+                </select>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingPerson(null)}
+                  className="px-4 py-2 rounded-[6px] border border-[#C4C5D7] text-xs font-bold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
+                >
+                  Save Changes
                 </button>
               </div>
             </form>
@@ -387,24 +575,13 @@ export default function EngineCompanyPeoplePage() {
                 ))}
               </select>
               <select
-                value={resolvedInvOrgId}
-                onChange={(e) => setInvOrgId(e.target.value)}
-                className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
-              >
-                {orgs.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.name}
-                  </option>
-                ))}
-              </select>
-              <select
                 value={invRole}
                 onChange={(e) => setInvRole(e.target.value as UserRole)}
                 className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
               >
-                <option value="contractor_engineer">Contractor Engineer</option>
-                <option value="qc_inspector">QC Inspector</option>
-                <option value="qc_lead">QC Lead</option>
+                <option value="contractor_engineer">Contractor</option>
+                <option value="employee">Employee</option>
+                <option value="admin">Admin</option>
               </select>
             </div>
             <div className="flex justify-end gap-2">
@@ -417,13 +594,21 @@ export default function EngineCompanyPeoplePage() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  if (!resolvedInvProjectId || !resolvedInvOrgId) return;
-                  createInviteCode({
+                onClick={async () => {
+                  if (!resolvedInvProjectId || !resolvedInvOrgId) {
+                    setInviteBanner("Select a project and organization first.");
+                    return;
+                  }
+                  const res = await createInviteCode({
                     projectId: resolvedInvProjectId,
                     orgId: resolvedInvOrgId,
                     role: invRole,
                   });
+                  if (res.ok && res.invite) {
+                    setInviteBanner(`Invite code created: ${res.invite.code}`);
+                  } else if (res.error) {
+                    setInviteBanner(`Failed to save invite code: ${res.error}`);
+                  }
                   setShowInvite(false);
                 }}
                 className="px-4 py-2 rounded-[6px] bg-[#006A63] text-white text-xs font-bold"

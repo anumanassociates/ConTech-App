@@ -5,9 +5,11 @@ import {
   InviteCode,
   Organization,
   Project,
+  ProjectGroup,
   ProjectMember,
   RfiAttachment,
   RfiAuditEvent,
+  RfiComment,
   RfiRecord,
   RfiRevision,
   WbsNode,
@@ -50,6 +52,7 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
   people: CompanyPerson[];
   projects: Project[];
   projectMembers: ProjectMember[];
+  projectGroups: ProjectGroup[];
   wbsNodes: WbsNode[];
   templates: ChecklistTemplate[];
   inviteCodes: InviteCode[];
@@ -64,6 +67,7 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
     peopleRes,
     projectsRes,
     membersRes,
+    groupsRes,
     wbsRes,
     tplRes,
     invRes,
@@ -76,6 +80,7 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
     supabase.from("company_people").select("*"),
     supabase.from("projects").select("*").order("created_at", { ascending: false }),
     supabase.from("project_members").select("*"),
+    supabase.from("project_groups").select("*").order("created_at", { ascending: true }),
     supabase.from("wbs_nodes").select("*"),
     supabase.from("checklist_templates").select("*"),
     supabase.from("invite_codes").select("*").order("created_at", { ascending: false }),
@@ -93,6 +98,9 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
     id: o.id,
     name: o.name,
     type: o.type,
+    logoUrl: o.logo_url ?? undefined,
+    address: o.address ?? undefined,
+    contact: o.contact ?? undefined,
   }));
 
   const people: CompanyPerson[] = (peopleRes.data ?? []).map((p) => ({
@@ -136,8 +144,36 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
     projectId: m.project_id,
     personId: m.person_id,
     role: m.role,
+    groupId: m.group_id ?? undefined,
+    groupIds: Array.isArray(m.group_ids)
+      ? m.group_ids
+      : m.group_id
+        ? [m.group_id]
+        : [],
     discipline: m.discipline ?? undefined,
     active: m.active,
+  }));
+
+  const projectGroups: ProjectGroup[] = (groupsRes.error ? [] : groupsRes.data ?? []).map((g) => ({
+    id: g.id,
+    projectId: g.project_id,
+    name: g.name,
+    description: g.description ?? undefined,
+    permissions: g.permissions ?? {
+      create: false,
+      view: true,
+      edit: false,
+      delete: false,
+      admin: false,
+    },
+    modules: g.modules ?? {
+      projectSetup: false,
+      rfi: true,
+      cube: true,
+      qcQueue: false,
+    },
+    matrix: g.matrix ?? undefined,
+    createdAt: g.created_at ?? undefined,
   }));
 
   const rawWbs: WbsNode[] = (wbsRes.data ?? []).map((w, idx) => ({
@@ -269,6 +305,7 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
     status: r.status,
     revisions: revsByRfi.get(r.id) ?? [],
     auditLog: auditByRfi.get(r.id) ?? [],
+    comments: Array.isArray(r.comments) ? (r.comments as RfiComment[]) : [],
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   }));
@@ -287,6 +324,7 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
     people,
     projects,
     projectMembers,
+    projectGroups,
     wbsNodes,
     templates,
     inviteCodes,
@@ -299,7 +337,7 @@ export async function syncRfiRecordToSupabase(rfi: RfiRecord): Promise<void> {
   const supabase = getSupabaseClient();
   if (!supabase) return;
 
-  const { error: rfiErr } = await supabase.from("rfis").upsert({
+  const baseRow = {
     id: rfi.id,
     project_id: rfi.projectId,
     rfi_number: rfi.rfiNumber,
@@ -311,9 +349,17 @@ export async function syncRfiRecordToSupabase(rfi: RfiRecord): Promise<void> {
     assigned_to_name: rfi.assignedToName ?? null,
     current_revision: rfi.currentRevision,
     status: rfi.status,
+    comments: rfi.comments ?? [],
     created_at: rfi.createdAt,
     updated_at: rfi.updatedAt,
-  });
+  };
+  let { error: rfiErr } = await supabase.from("rfis").upsert(baseRow);
+  if (rfiErr && /comments/i.test(rfiErr.message)) {
+    const { comments: _ignored, ...fallbackRow } = baseRow;
+    void _ignored;
+    const retry = await supabase.from("rfis").upsert(fallbackRow);
+    rfiErr = retry.error;
+  }
   if (rfiErr) {
     console.error("Supabase rfis upsert error:", rfiErr.message);
   }

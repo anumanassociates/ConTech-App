@@ -2,7 +2,7 @@
 
 import React, { use } from "react";
 import Link from "next/link";
-import { ShieldCheck, Verified } from "lucide-react";
+import { Box, ShieldCheck, Verified } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
 
 export default function ProjectSiteDataPage({
@@ -22,7 +22,7 @@ export default function ProjectSiteDataPage({
           <p className="text-sm text-[#434655]">Site Data Modules</p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           <Link
             href={`/projects/${id}/quality/rfi`}
             className="bg-[#FFFFFF] border border-[#C4C5D7] hover:border-[#0037B0] rounded-[8px] p-6 space-y-3 transition-colors"
@@ -31,10 +31,25 @@ export default function ProjectSiteDataPage({
               <Verified className="w-5 h-5" />
             </div>
             <h2 className="font-headline font-bold text-lg text-[#191C1E]">
-              Quality
+              Quality &gt; RFIs
             </h2>
             <p className="text-sm text-[#434655]">
               RFIs, inspector reviews, and QC lead triage queue.
+            </p>
+          </Link>
+
+          <Link
+            href={`/projects/${id}/quality/cubes`}
+            className="bg-[#FFFFFF] border border-[#C4C5D7] hover:border-[#0037B0] rounded-[8px] p-6 space-y-3 transition-colors"
+          >
+            <div className="w-10 h-10 rounded-[6px] bg-[#99EFE5] text-[#006F67] flex items-center justify-center">
+              <Box className="w-5 h-5" />
+            </div>
+            <h2 className="font-headline font-bold text-lg text-[#191C1E]">
+              Quality &gt; Cube Tests
+            </h2>
+            <p className="text-sm text-[#434655]">
+              Concrete cube register, 7/14/28-day tests, IS 456 evaluation &amp; core review.
             </p>
           </Link>
 

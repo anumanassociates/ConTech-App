@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/cubes/daily-alerts",
+      "schedule": "30 2 * * *"
+    }
+  ]
+}

@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 780" width="1120" height="780" style="background:#FAFAFA; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;">
+  <defs>
+    <marker id="arrow-black" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#111827"/>
+    </marker>
+    <marker id="arrow-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#9CA3AF"/>
+    </marker>
+  </defs>
+
+  <!-- Title -->
+  <text x="40" y="42" font-size="20" font-weight="700" fill="#111827">RFI Module — Screen &amp; Workflow Diagram</text>
+  <text x="40" y="64" font-size="13" fill="#6B7280">Solid arrows: Primary RFI lifecycle  |  Dashed arrows: SLA timers, R2+ resubmission loop, direct senior comments &amp; notifications</text>
+
+  <!-- 1. Raise RFI (Green) -->
+  <rect x="60" y="105" width="230" height="72" rx="10" fill="#C8F7C5" stroke="#16A34A" stroke-width="2"/>
+  <text x="175" y="133" text-anchor="middle" font-size="16" font-weight="700" fill="#111827">Raise RFI (Draft)</text>
+  <text x="175" y="153" text-anchor="middle" font-size="12" fill="#374151">WBS Leaf · Activity · Mandatory Photo</text>
+  <text x="175" y="169" text-anchor="middle" font-size="11" fill="#374151">Auto Self-Checked by Logged-in User</text>
+
+  <!-- 2. Submitted -->
+  <rect x="350" y="105" width="210" height="72" rx="10" fill="#FFFFFF" stroke="#9CA3AF" stroke-width="2"/>
+  <text x="455" y="135" text-anchor="middle" font-size="16" font-weight="700" fill="#111827">Submitted</text>
+  <text x="455" y="156" text-anchor="middle" font-size="12" fill="#4B5563">Locked R1 · Notice Period Validated</text>
+
+  <!-- Sidecar: SLA & Direct Comment Engine (Amber) -->
+  <rect x="750" y="95" width="330" height="142" rx="12" fill="#FFE0B2" stroke="#FB8C00" stroke-width="2.5"/>
+  <text x="915" y="126" text-anchor="middle" font-size="16" font-weight="700" fill="#111827">SLA, Comments &amp; Audit</text>
+  <text x="915" y="150" text-anchor="middle" font-size="12" fill="#374151">• Assignment &amp; Review SLA clocks</text>
+  <text x="915" y="170" text-anchor="middle" font-size="12" fill="#374151">• Direct Official Comments (Admin / QC PM)</text>
+  <text x="915" y="190" text-anchor="middle" font-size="12" fill="#374151">  without needing Queue assignment first</text>
+  <text x="915" y="210" text-anchor="middle" font-size="12" fill="#374151">• Contractor Org Isolation &amp; Audit Log</text>
+
+  <!-- 3. QC Lead Queue -->
+  <rect x="350" y="230" width="210" height="72" rx="10" fill="#FFFFFF" stroke="#9CA3AF" stroke-width="2"/>
+  <text x="455" y="258" text-anchor="middle" font-size="15" font-weight="700" fill="#111827">QC Lead Queue</text>
+  <text x="455" y="278" text-anchor="middle" font-size="12" fill="#4B5563">Assign to Project QC Team</text>
+  <text x="455" y="294" text-anchor="middle" font-size="11" fill="#4B5563">or Delegate Role</text>
+
+  <!-- 4. Assigned / In Review -->
+  <rect x="350" y="355" width="210" height="72" rx="10" fill="#FFFFFF" stroke="#0284C7" stroke-width="2"/>
+  <text x="455" y="383" text-anchor="middle" font-size="15" font-weight="700" fill="#111827">Assigned → In Review</text>
+  <text x="455" y="403" text-anchor="middle" font-size="12" fill="#4B5563">Inspector Site Verification</text>
+  <text x="455" y="419" text-anchor="middle" font-size="11" fill="#4B5563">+ QC Verification Photo Upload</text>
+
+  <!-- 5. Outcomes (Bottom Row) -->
+  <rect x="60" y="510" width="210" height="76" rx="10" fill="#DCFCE7" stroke="#16A34A" stroke-width="2"/>
+  <text x="165" y="540" text-anchor="middle" font-size="15" font-weight="700" fill="#14532D">Approved</text>
+  <text x="165" y="560" text-anchor="middle" font-size="12" fill="#166534">or Approved w/ Comments</text>
+  <text x="165" y="577" text-anchor="middle" font-size="11" fill="#166534">(Revocable by QC PM)</text>
+
+  <rect x="350" y="510" width="210" height="76" rx="10" fill="#FEF3C7" stroke="#D97706" stroke-width="2"/>
+  <text x="455" y="540" text-anchor="middle" font-size="15" font-weight="700" fill="#92400E">Returned</text>
+  <text x="455" y="560" text-anchor="middle" font-size="12" fill="#92400E">Reason Shown + Bell Alert</text>
+  <text x="455" y="577" text-anchor="middle" font-size="11" fill="#92400E">Unlocks R2+ Resubmission</text>
+
+  <rect x="640" y="510" width="210" height="76" rx="10" fill="#FFDAD6" stroke="#BA1A1A" stroke-width="2"/>
+  <text x="745" y="540" text-anchor="middle" font-size="15" font-weight="700" fill="#93000A">Rejected</text>
+  <text x="745" y="560" text-anchor="middle" font-size="12" fill="#93000A">Final — Cannot Resubmit</text>
+  <text x="745" y="577" text-anchor="middle" font-size="11" fill="#93000A">(Must Start New RFI)</text>
+
+  <!-- 6. Printable PDF & Analytics -->
+  <rect x="350" y="655" width="250" height="60" rx="10" fill="#FFFFFF" stroke="#9CA3AF" stroke-width="2"/>
+  <text x="475" y="681" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">RFI Register, PDF &amp; Analytics</text>
+  <text x="475" y="700" text-anchor="middle" font-size="12" fill="#4B5563">Status Tabs · Aging · Location · Activity</text>
+
+  <!-- Arrows -->
+  <path d="M 290 141 L 350 141" fill="none" stroke="#111827" stroke-width="2.2" marker-end="url(#arrow-black)"/>
+  <path d="M 455 177 L 455 230" fill="none" stroke="#111827" stroke-width="2.2" marker-end="url(#arrow-black)"/>
+  <path d="M 455 302 L 455 355" fill="none" stroke="#111827" stroke-width="2.2" marker-end="url(#arrow-black)"/>
+
+  <!-- In Review -> Outcomes -->
+  <path d="M 380 427 L 380 465 L 165 465 L 165 510" fill="none" stroke="#111827" stroke-width="2" marker-end="url(#arrow-black)"/>
+  <path d="M 455 427 L 455 510" fill="none" stroke="#111827" stroke-width="2" marker-end="url(#arrow-black)"/>
+  <path d="M 530 427 L 530 465 L 745 465 L 745 510" fill="none" stroke="#111827" stroke-width="2" marker-end="url(#arrow-black)"/>
+
+  <!-- Returned -> R2+ Loop back to Raise RFI -->
+  <path d="M 350 548 L 305 548 L 305 310 L 175 310 L 175 177" fill="none" stroke="#D97706" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arrow-gray)"/>
+
+  <!-- Outcomes -> Register / Analytics -->
+  <path d="M 165 586 L 165 685 L 350 685" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arrow-gray)"/>
+  <path d="M 455 586 L 455 655" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arrow-gray)"/>
+  <path d="M 745 586 L 745 685 L 600 685" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arrow-gray)"/>
+
+  <!-- Sidecar dashed links -->
+  <path d="M 750 150 L 560 141" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-dasharray="5,5" marker-end="url(#arrow-gray)"/>
+  <path d="M 750 190 L 560 385" fill="none" stroke="#9CA3AF" stroke-width="2" stroke-dasharray="5,5" marker-end="url(#arrow-gray)"/>
+</svg>

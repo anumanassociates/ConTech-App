@@ -17,13 +17,43 @@ export async function POST(req: Request) {
 
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
     if (!url || !serviceKey) {
+      // Fallback: if an initial password was given and anonKey is available, register via non-persisting signUp
+      if (url && anonKey && password && password.length >= 6) {
+        const anonClient = createClient(url, anonKey, {
+          auth: { autoRefreshToken: false, persistSession: false },
+        });
+        const { data, error } = await anonClient.auth.signUp({
+          email,
+          password,
+          options: {
+            data: { first_name: firstName ?? "", last_name: lastName ?? "" },
+            emailRedirectTo: redirectTo || undefined,
+          },
+        });
+        if (error) {
+          return NextResponse.json(
+            { invited: false, message: `Auth creation failed: ${error.message}` },
+            { status: 200 }
+          );
+        }
+        const autoConfirmed = Boolean(data.session);
+        return NextResponse.json({
+          invited: true,
+          authUserId: data.user?.id,
+          message: autoConfirmed
+            ? `Login created and confirmed for ${email}.`
+            : `Login created for ${email}, but email confirmation is required (or add SUPABASE_SERVICE_ROLE_KEY to .env.local to auto-confirm without emails).`,
+        });
+      }
+
       return NextResponse.json(
         {
           invited: false,
           message:
-            "SUPABASE_SERVICE_ROLE_KEY is not configured on the server. Add it in Vercel to create logins or send invites automatically.",
+            "SUPABASE_SERVICE_ROLE_KEY is not configured in .env.local / Vercel. Add it (or supply an Initial Password) to create login credentials.",
         },
         { status: 200 }
       );

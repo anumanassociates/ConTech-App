@@ -16,6 +16,7 @@ import {
   Smartphone,
   UserCheck,
   ArrowLeftRight,
+  Box,
 } from "lucide-react";
 import { useApp } from "@/lib/store/AppContext";
 
@@ -39,6 +40,7 @@ export function WebShell({
     signInAsPerson,
     signOut,
     addDelegation,
+    hasProjectAccess,
   } = useApp();
   const [showSwitcher, setShowSwitcher] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
@@ -114,13 +116,30 @@ export function WebShell({
       <header className="no-print h-14 bg-[#FFFFFF] border-b border-[#C4C5D7] px-5 flex items-center justify-between sticky top-0 z-30">
         <div className="flex items-center gap-6">
           <Link href="/projects" className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-[6px] bg-[#0037B0] text-white flex items-center justify-center">
-              <CheckSquare className="w-4 h-4" />
-            </div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/anuman-logo.png"
+              alt="Anuman"
+              className="w-8 h-8 object-contain"
+            />
             <span className="font-headline font-bold text-[17px] tracking-tight text-[#191C1E]">
               Anuman App
             </span>
           </Link>
+
+          {orgs[0]?.logoUrl && (
+            <div className="hidden sm:flex items-center gap-2 pl-4 border-l border-[#C4C5D7]">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={orgs[0].logoUrl}
+                alt={orgs[0].name}
+                className="h-7 max-w-[110px] object-contain"
+              />
+              <span className="text-xs font-bold text-[#434655]">
+                {orgs[0].name}
+              </span>
+            </div>
+          )}
 
           <nav className="hidden md:flex items-center gap-1">
             <Link
@@ -354,32 +373,50 @@ export function WebShell({
                   <FolderKanban className="w-4 h-4" />
                   Site Data
                 </Link>
-                <Link
-                  href={`/projects/${project.id}/quality/rfi`}
-                  className={`flex items-center gap-2.5 pl-9 pr-3 py-1.5 rounded-[6px] text-xs font-bold ${
-                    pathname.endsWith("/quality/rfi")
-                      ? "bg-[#F2F4F6] text-[#0037B0]"
-                      : "text-[#434655] hover:bg-[#F2F4F6]"
-                  }`}
-                >
-                  <Building2 className="w-3.5 h-3.5" />
-                  Quality &gt; RFIs
-                </Link>
-                {(currentUser?.role === "qc_lead" ||
-                  currentUser?.role === "pm_qc" ||
-                  currentUser?.role === "admin") && (
-                  <Link
-                    href={`/projects/${project.id}/quality/queue`}
-                    className={`flex items-center gap-2.5 pl-9 pr-3 py-1.5 rounded-[6px] text-xs font-bold ${
-                      pathname.includes("/quality/queue")
-                        ? "bg-[#F2F4F6] text-[#0037B0]"
-                        : "text-[#434655] hover:bg-[#F2F4F6]"
-                    }`}
-                  >
-                    <UserCheck className="w-3.5 h-3.5" />
-                    QC Lead Queue
-                  </Link>
-                )}
+                <div className="pl-4 space-y-1">
+                  <div className="px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#747686]">
+                    Quality
+                  </div>
+                  <div className="pl-3 space-y-1 border-l border-[#C4C5D7] ml-3">
+                    <Link
+                      href={`/projects/${project.id}/quality/rfi`}
+                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-xs font-bold ${
+                        pathname.includes("/quality/rfi")
+                          ? "bg-[#F2F4F6] text-[#0037B0]"
+                          : "text-[#434655] hover:bg-[#F2F4F6]"
+                      }`}
+                    >
+                      <Building2 className="w-3.5 h-3.5" />
+                      RFI
+                    </Link>
+                    <Link
+                      href={`/projects/${project.id}/quality/cubes`}
+                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-xs font-bold ${
+                        pathname.includes("/quality/cubes")
+                          ? "bg-[#F2F4F6] text-[#0037B0]"
+                          : "text-[#434655] hover:bg-[#F2F4F6]"
+                      }`}
+                    >
+                      <Box className="w-3.5 h-3.5" />
+                      Cube
+                    </Link>
+                    {(currentUser?.role === "qc_lead" ||
+                      currentUser?.role === "pm_qc" ||
+                      currentUser?.role === "admin") && (
+                      <Link
+                        href={`/projects/${project.id}/quality/queue`}
+                        className={`flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-xs font-bold ${
+                          pathname.includes("/quality/queue")
+                            ? "bg-[#F2F4F6] text-[#0037B0]"
+                            : "text-[#434655] hover:bg-[#F2F4F6]"
+                        }`}
+                      >
+                        <UserCheck className="w-3.5 h-3.5" />
+                        QC Lead Queue
+                      </Link>
+                    )}
+                  </div>
+                </div>
                 <Link
                   href={`/projects/${project.id}/dashboard`}
                   className={`flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-sm font-bold ${
