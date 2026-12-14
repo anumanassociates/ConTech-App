@@ -14,7 +14,14 @@ import { RfiRecord } from "@/lib/types";
 
 function MobileMyRfisInner() {
   const searchParams = useSearchParams();
-  const { projects, rfis, currentUser, currentOrg } = useApp();
+  const {
+    projects,
+    rfis,
+    currentUser,
+    currentOrg,
+    hasProjectAccess,
+    isProjectContractorMember,
+  } = useApp();
   const projectId = searchParams.get("projectId") ?? projects[0]?.id ?? "";
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
   const [filter, setFilter] = useState("All");
@@ -35,14 +42,16 @@ function MobileMyRfisInner() {
   const isAdminOrManagement =
     currentUser.role === "admin" ||
     currentUser.role === "pm_qc" ||
+    hasProjectAccess(project.id, "qcQueue", "view") ||
     currentUser.department === "Management" ||
     currentUser.department === "CXO" ||
     currentUser.department === "PM";
 
+  const isContractor = isProjectContractorMember(project.id);
   const scoped = rfis.filter(
     (r) =>
       r.projectId === project.id &&
-      canUserSeeRfi(r, currentUser, currentUser.role)
+      canUserSeeRfi(r, currentUser, currentUser.role, isContractor)
   );
 
   const visible = scoped.filter((r) => {
@@ -51,7 +60,7 @@ function MobileMyRfisInner() {
       return r.status === "Approved" || r.status === "Approved with comments";
     }
     if (filter === "Assigned") {
-      if (r.status !== "Assigned") return false;
+      if (r.status !== "Assigned" && r.status !== "In Review") return false;
       return isAdminOrManagement ? true : r.assignedToPersonId === currentUser.id;
     }
     if (filter === "Returned") {
@@ -74,13 +83,15 @@ function MobileMyRfisInner() {
       backHref="/m"
       projectId={project.id}
       rightBadge={
-        <Link
-          href={`/m/raise?projectId=${project.id}`}
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          New RFI
-        </Link>
+        hasProjectAccess(project.id, "rfi", "create") ? (
+          <Link
+            href={`/m/raise?projectId=${project.id}`}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            New RFI
+          </Link>
+        ) : undefined
       }
     >
       <div className="space-y-4">
@@ -90,6 +101,7 @@ function MobileMyRfisInner() {
             "All",
             "Submitted",
             "Assigned",
+            "In Review",
             "Approved",
             "Returned",
             "Rejected",

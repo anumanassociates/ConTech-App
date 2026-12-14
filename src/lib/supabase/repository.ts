@@ -12,42 +12,114 @@ import {
   RfiComment,
   RfiRecord,
   RfiRevision,
+  Tenant,
   WbsNode,
 } from "../types";
 import { getSupabaseClient } from "./client";
 
-/** Upload a data-URL photo to Supabase Storage bucket `rfi-photos` and return a signed/public path */
+export const ALLOWED_UPLOAD_MIMES = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "application/pdf",
+]);
+
+export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
+
+/** Strip volatile signed URLs / raw base64 when storagePath exists before storing in Postgres */
+export function sanitizeAttachmentForDb(att: RfiAttachment): RfiAttachment {
+  if (att.storagePath) {
+    return {
+      id: att.id,
+      name: att.name,
+      type: att.type,
+      storagePath: att.storagePath,
+      uploadedAt: att.uploadedAt,
+      uploadedBy: att.uploadedBy,
+    };
+  }
+  return att;
+}
+
+/** Batch-resolve fresh 1-hour signed URLs for storage paths on read */
+export async function resolveSignedUrlMap(
+  paths: string[]
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const supabase = getSupabaseClient();
+  const unique = Array.from(new Set(paths.filter(Boolean)));
+  if (!supabase || unique.length === 0) return map;
+
+  try {
+    const { data, error } = await supabase.storage
+      .from("rfi-photos")
+      .createSignedUrls(unique, 3600);
+    if (!error && Array.isArray(data)) {
+      data.forEach((item) => {
+        if (item.path && item.signedUrl) {
+          map.set(item.path, item.signedUrl);
+        }
+      });
+    }
+  } catch {
+    // ignore signing errors
+  }
+  return map;
+}
+
+export function hydrateAttachment(
+  att: RfiAttachment,
+  signedMap: Map<string, string>
+): RfiAttachment {
+  if (att.storagePath && signedMap.has(att.storagePath)) {
+    return { ...att, dataUrl: signedMap.get(att.storagePath) };
+  }
+  return att;
+}
+
+/** Upload a data-URL photo/PDF to Supabase Storage bucket `rfi-photos` and store immutable storagePath */
 export async function uploadAttachmentToStorage(
-  rfiId: string,
+  scopePath: string,
   att: RfiAttachment
 ): Promise<RfiAttachment> {
   const supabase = getSupabaseClient();
-  if (!supabase || !att.dataUrl || !att.dataUrl.startsWith("data:")) {
+  if (!supabase || att.storagePath || !att.dataUrl || !att.dataUrl.startsWith("data:")) {
     return att;
   }
-  try {
-    const res = await fetch(att.dataUrl);
-    const blob = await res.blob();
-    const safeName = att.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const path = `${rfiId}/${Date.now()}-${safeName}`;
-    const { error } = await supabase.storage
-      .from("rfi-photos")
-      .upload(path, blob, { contentType: att.type, upsert: true });
-    if (error) return att;
+  const mime = (att.type || "image/jpeg").toLowerCase();
+  if (!ALLOWED_UPLOAD_MIMES.has(mime)) {
+    throw new Error(`Unsupported file type: ${mime}. Allowed: JPEG, PNG, WebP, GIF, PDF.`);
+  }
+  const res = await fetch(att.dataUrl);
+  const blob = await res.blob();
+  if (blob.size > MAX_UPLOAD_BYTES) {
+    throw new Error(`File "${att.name}" exceeds the 5 MB upload limit.`);
+  }
 
-    const { data: signed } = await supabase.storage
-      .from("rfi-photos")
-      .createSignedUrl(path, 60 * 60 * 24 * 7);
-    return {
-      ...att,
-      dataUrl: signed?.signedUrl ?? att.dataUrl,
-    };
-  } catch {
-    return att;
+  const safeName = att.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const path = `${scopePath}/${Date.now()}-${safeName}`;
+  const { error } = await supabase.storage
+    .from("rfi-photos")
+    .upload(path, blob, { contentType: mime, upsert: true });
+  if (error) {
+    throw new Error(`Storage upload failed for "${att.name}": ${error.message}`);
   }
+
+  const { data: signed } = await supabase.storage
+    .from("rfi-photos")
+    .createSignedUrl(path, 3600);
+
+  return {
+    ...att,
+    storagePath: path,
+    dataUrl: signed?.signedUrl ?? att.dataUrl,
+  };
 }
 
 export async function fetchAllAppDataFromSupabase(): Promise<{
+  tenant: Tenant | null;
   orgs: Organization[];
   people: CompanyPerson[];
   projects: Project[];
@@ -62,7 +134,14 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
   const supabase = getSupabaseClient();
   if (!supabase) return null;
 
+  // Ensure current authenticated user's auth_user_id is bound before reading RLS-protected tables
+  await supabase.rpc("link_my_auth_person").then(
+    () => undefined,
+    () => undefined
+  );
+
   const [
+    tenantsRes,
     orgsRes,
     peopleRes,
     projectsRes,
@@ -76,8 +155,9 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
     auditRes,
     delRes,
   ] = await Promise.all([
-    supabase.from("organizations").select("*"),
-    supabase.from("company_people").select("*"),
+    supabase.from("tenants").select("*").order("created_at", { ascending: true }),
+    supabase.from("organizations").select("*").order("created_at", { ascending: true }),
+    supabase.from("company_people").select("*").order("created_at", { ascending: true }),
     supabase.from("projects").select("*").order("created_at", { ascending: false }),
     supabase.from("project_members").select("*"),
     supabase.from("project_groups").select("*").order("created_at", { ascending: true }),
@@ -94,17 +174,52 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
     return null;
   }
 
+  const rawTenant = !tenantsRes.error ? tenantsRes.data?.[0] : null;
+  const storagePathsToSign: string[] = [];
+  if (rawTenant?.logo_path) storagePathsToSign.push(rawTenant.logo_path);
+
+  (revsRes.data ?? []).forEach((r) => {
+    const atts = (r.attachments ?? []) as RfiAttachment[];
+    const qcAtts = (r.qc_attachments ?? []) as RfiAttachment[];
+    atts.forEach((a) => {
+      if (a.storagePath) storagePathsToSign.push(a.storagePath);
+    });
+    qcAtts.forEach((a) => {
+      if (a.storagePath) storagePathsToSign.push(a.storagePath);
+    });
+  });
+
+  const signedMap = await resolveSignedUrlMap(storagePathsToSign);
+
+  const tenant: Tenant | null = rawTenant
+    ? {
+        id: rawTenant.id,
+        name: rawTenant.name,
+        logoUrl:
+          (rawTenant.logo_path ? signedMap.get(rawTenant.logo_path) : undefined) ??
+          rawTenant.logo_url ??
+          undefined,
+        logoPath: rawTenant.logo_path ?? undefined,
+        address: rawTenant.address ?? undefined,
+        contact: rawTenant.contact ?? undefined,
+        createdAt: rawTenant.created_at ?? undefined,
+      }
+    : null;
+
   const orgs: Organization[] = (orgsRes.data ?? []).map((o) => ({
     id: o.id,
+    tenantId: o.tenant_id ?? undefined,
     name: o.name,
     type: o.type,
     logoUrl: o.logo_url ?? undefined,
+    logoPath: o.logo_path ?? undefined,
     address: o.address ?? undefined,
     contact: o.contact ?? undefined,
   }));
 
   const people: CompanyPerson[] = (peopleRes.data ?? []).map((p) => ({
     id: p.id,
+    tenantId: p.tenant_id ?? undefined,
     orgId: p.org_id,
     employeeId: p.employee_id,
     firstName: p.first_name,
@@ -120,6 +235,7 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
 
   const projects: Project[] = (projectsRes.data ?? []).map((p) => ({
     id: p.id,
+    tenantId: p.tenant_id ?? undefined,
     code: p.code,
     name: p.name,
     clientName: p.client_name,
@@ -252,8 +368,12 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
       declarationAccepted: r.declaration_accepted,
       prerequisiteRfiNumber: r.prerequisite_rfi_number ?? undefined,
       checklistAnswers: r.checklist_answers ?? [],
-      attachments: r.attachments ?? [],
-      qcAttachments: r.qc_attachments ?? [],
+      attachments: ((r.attachments ?? []) as RfiAttachment[]).map((a) =>
+        hydrateAttachment(a, signedMap)
+      ),
+      qcAttachments: ((r.qc_attachments ?? []) as RfiAttachment[]).map((a) =>
+        hydrateAttachment(a, signedMap)
+      ),
       resubmissionResponse: r.resubmission_response ?? undefined,
       summaryOfChanges: r.summary_of_changes ?? undefined,
       submittedAt: r.submitted_at ?? undefined,
@@ -320,6 +440,7 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
   }));
 
   return {
+    tenant,
     orgs,
     people,
     projects,
@@ -333,9 +454,11 @@ export async function fetchAllAppDataFromSupabase(): Promise<{
   };
 }
 
-export async function syncRfiRecordToSupabase(rfi: RfiRecord): Promise<void> {
+export async function syncRfiRecordToSupabase(
+  rfi: RfiRecord
+): Promise<{ ok: boolean; error?: string; rfiNumber?: string }> {
   const supabase = getSupabaseClient();
-  if (!supabase) return;
+  if (!supabase) return { ok: true };
 
   const baseRow = {
     id: rfi.id,
@@ -353,15 +476,25 @@ export async function syncRfiRecordToSupabase(rfi: RfiRecord): Promise<void> {
     created_at: rfi.createdAt,
     updated_at: rfi.updatedAt,
   };
-  let { error: rfiErr } = await supabase.from("rfis").upsert(baseRow);
+  let { data: rfiData, error: rfiErr } = await supabase
+    .from("rfis")
+    .upsert(baseRow)
+    .select("rfi_number")
+    .maybeSingle();
   if (rfiErr && /comments/i.test(rfiErr.message)) {
     const { comments: _ignored, ...fallbackRow } = baseRow;
     void _ignored;
-    const retry = await supabase.from("rfis").upsert(fallbackRow);
+    const retry = await supabase
+      .from("rfis")
+      .upsert(fallbackRow)
+      .select("rfi_number")
+      .maybeSingle();
     rfiErr = retry.error;
+    rfiData = retry.data;
   }
   if (rfiErr) {
     console.error("Supabase rfis upsert error:", rfiErr.message);
+    return { ok: false, error: rfiErr.message };
   }
 
   for (const rev of rfi.revisions) {
@@ -390,8 +523,8 @@ export async function syncRfiRecordToSupabase(rfi: RfiRecord): Promise<void> {
         declaration_accepted: rev.declarationAccepted,
         prerequisite_rfi_number: rev.prerequisiteRfiNumber ?? null,
         checklist_answers: rev.checklistAnswers,
-        attachments: rev.attachments,
-        qc_attachments: rev.qcAttachments ?? [],
+        attachments: rev.attachments.map(sanitizeAttachmentForDb),
+        qc_attachments: (rev.qcAttachments ?? []).map(sanitizeAttachmentForDb),
         resubmission_response: rev.resubmissionResponse ?? null,
         summary_of_changes: rev.summaryOfChanges ?? null,
         submitted_at: rev.submittedAt ?? null,
@@ -409,13 +542,17 @@ export async function syncRfiRecordToSupabase(rfi: RfiRecord): Promise<void> {
     );
     if (revErr) {
       console.error("Supabase rfi_revisions upsert error:", revErr.message);
+      return { ok: false, error: revErr.message };
     }
   }
+  return { ok: true, rfiNumber: rfiData?.rfi_number ?? rfi.rfiNumber };
 }
 
-export async function insertAuditEventToSupabase(evt: RfiAuditEvent): Promise<void> {
+export async function insertAuditEventToSupabase(
+  evt: RfiAuditEvent
+): Promise<{ ok: boolean; error?: string }> {
   const supabase = getSupabaseClient();
-  if (!supabase) return;
+  if (!supabase) return { ok: true };
   const { error } = await supabase.from("rfi_audit_events").insert({
     id: evt.id,
     rfi_id: evt.rfiId,
@@ -433,12 +570,16 @@ export async function insertAuditEventToSupabase(evt: RfiAuditEvent): Promise<vo
   });
   if (error) {
     console.error("Supabase audit insert error:", error.message);
+    return { ok: false, error: error.message };
   }
+  return { ok: true };
 }
 
-export async function upsertWbsNodesToSupabase(nodes: WbsNode[]): Promise<void> {
+export async function upsertWbsNodesToSupabase(
+  nodes: WbsNode[]
+): Promise<{ ok: boolean; error?: string }> {
   const supabase = getSupabaseClient();
-  if (!supabase || nodes.length === 0) return;
+  if (!supabase || nodes.length === 0) return { ok: true };
   const rows = nodes.map((n) => ({
     id: n.id,
     project_id: n.projectId,
@@ -455,14 +596,20 @@ export async function upsertWbsNodesToSupabase(nodes: WbsNode[]): Promise<void> 
   const { error } = await supabase.from("wbs_nodes").upsert(rows);
   if (error) {
     console.error("Supabase wbs_nodes upsert error:", error.message);
+    return { ok: false, error: error.message };
   }
+  return { ok: true };
 }
 
-export async function deleteWbsNodesFromSupabase(nodeIds: string[]): Promise<void> {
+export async function deleteWbsNodesFromSupabase(
+  nodeIds: string[]
+): Promise<{ ok: boolean; error?: string }> {
   const supabase = getSupabaseClient();
-  if (!supabase || nodeIds.length === 0) return;
+  if (!supabase || nodeIds.length === 0) return { ok: true };
   const { error } = await supabase.from("wbs_nodes").delete().in("id", nodeIds);
   if (error) {
     console.error("Supabase wbs_nodes delete error:", error.message);
+    return { ok: false, error: error.message };
   }
+  return { ok: true };
 }

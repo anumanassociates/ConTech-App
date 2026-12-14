@@ -18,7 +18,17 @@ import { computeRfiSla } from "@/lib/sla";
 import { getSampleDueSummary } from "@/lib/cubeRules";
 
 export default function MobileProjectHubPage() {
-  const { projects, projectMembers, rfis, cubeSamples, currentUser, currentOrg } = useApp();
+  const {
+    projects,
+    projectMembers,
+    rfis,
+    cubeSamples,
+    currentUser,
+    currentOrg,
+    isHydrated,
+    hasProjectAccess,
+    isProjectContractorMember,
+  } = useApp();
   const allowedProjects = projects.filter(
     (p) =>
       currentUser?.role === "admin" ||
@@ -32,7 +42,14 @@ export default function MobileProjectHubPage() {
 
   const project =
     allowedProjects.find((p) => p.id === selectedProjectId) ?? allowedProjects[0];
-  const projectRfis = rfis.filter((r) => r.projectId === project?.id);
+  const isContractor = project ? isProjectContractorMember(project.id) : false;
+  const projectRfis = rfis
+    .filter((r) => r.projectId === project?.id)
+    .filter((r) =>
+      isContractor && currentUser
+        ? r.contractorOrgId === currentUser.orgId || r.createdByPersonId === currentUser.id
+        : true
+    );
 
   const unassignedCount = projectRfis.filter((r) => r.status === "Submitted").length;
   const breachedCount = projectRfis.filter(
@@ -45,6 +62,7 @@ export default function MobileProjectHubPage() {
   ).length;
   const dueCubesCount = cubeSamples
     .filter((s) => s.projectId === project?.id)
+    .filter((s) => (isContractor && currentUser ? s.contractorOrgId === currentUser.orgId : true))
     .filter((s) => {
       const d = getSampleDueSummary(s);
       return d.isDueToday || d.isOverdue;
@@ -61,6 +79,14 @@ export default function MobileProjectHubPage() {
       projectId={project?.id}
     >
       <div className="space-y-5">
+        {!isHydrated ? (
+          <div className="h-32 rounded-[8px] border border-[#C4C5D7] bg-[#FFFFFF] animate-pulse" />
+        ) : !project ? (
+          <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-6 text-center text-xs text-[#434655]">
+            No projects assigned yet. Contact your Admin.
+          </div>
+        ) : null}
+
         {/* Project Switcher */}
         <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-3.5 space-y-1.5">
           <label className="block text-[11px] font-bold uppercase tracking-wider text-[#747686]">
@@ -109,31 +135,31 @@ export default function MobileProjectHubPage() {
             </span>
           </div>
 
-          <Link
-            href={`/m/rfis?projectId=${project?.id}`}
-            className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4 flex items-center justify-between gap-3"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-[6px] bg-[#E0E1F4] text-[#0037B0] flex items-center justify-center shrink-0">
-                <FilePlus2 className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="font-headline font-bold text-sm text-[#191C1E]">
-                  Create &amp; track RFIs
-                </div>
-                <div className="text-xs text-[#434655]">
-                  My RFIs, offline drafts &amp; raise new
-                </div>
-              </div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-[#747686]" />
-          </Link>
-
-          {(currentUser?.role === "qc_lead" ||
-            currentUser?.role === "admin" ||
-            currentUser?.role === "pm_qc") && (
+          {project && hasProjectAccess(project.id, "rfi", "view") && (
             <Link
-              href={`/m/assign?projectId=${project?.id}`}
+              href={`/m/rfis?projectId=${project.id}`}
+              className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4 flex items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-[6px] bg-[#E0E1F4] text-[#0037B0] flex items-center justify-center shrink-0">
+                  <FilePlus2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="font-headline font-bold text-sm text-[#191C1E]">
+                    Create &amp; track RFIs
+                  </div>
+                  <div className="text-xs text-[#434655]">
+                    My RFIs, offline drafts &amp; raise new
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[#747686]" />
+            </Link>
+          )}
+
+          {project && hasProjectAccess(project.id, "qcQueue", "view") && (
+            <Link
+              href={`/m/assign?projectId=${project.id}`}
               className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4 flex items-center justify-between gap-3"
             >
               <div className="flex items-center gap-3">
@@ -156,45 +182,49 @@ export default function MobileProjectHubPage() {
             </Link>
           )}
 
-          <Link
-            href={`/m/assigned?projectId=${project?.id}`}
-            className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4 flex items-center justify-between gap-3"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-[6px] bg-[#99EFE5]/60 text-[#006F67] flex items-center justify-center shrink-0">
-                <ClipboardCheck className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="font-headline font-bold text-sm text-[#191C1E]">
-                  QC assigned to me
+          {project && hasProjectAccess(project.id, "rfi", "edit") && !isContractor && (
+            <Link
+              href={`/m/assigned?projectId=${project.id}`}
+              className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4 flex items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-[6px] bg-[#99EFE5]/60 text-[#006F67] flex items-center justify-center shrink-0">
+                  <ClipboardCheck className="w-5 h-5" />
                 </div>
-                <div className="text-xs text-[#434655]">
-                  {assignedToMeCount} inspection(s) ready for decision
+                <div>
+                  <div className="font-headline font-bold text-sm text-[#191C1E]">
+                    QC assigned to me
+                  </div>
+                  <div className="text-xs text-[#434655]">
+                    {assignedToMeCount} inspection(s) ready for decision
+                  </div>
                 </div>
               </div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-[#747686]" />
-          </Link>
+              <ChevronRight className="w-4 h-4 text-[#747686]" />
+            </Link>
+          )}
 
-          <Link
-            href={`/m/cubes?projectId=${project?.id}`}
-            className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4 flex items-center justify-between gap-3"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-[6px] bg-[#E0F2FE] text-[#0C4A6E] flex items-center justify-center shrink-0">
-                <Box className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="font-headline font-bold text-sm text-[#191C1E]">
-                  Cube Tests
+          {project && hasProjectAccess(project.id, "cube", "view") && (
+            <Link
+              href={`/m/cubes?projectId=${project.id}`}
+              className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4 flex items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-[6px] bg-[#E0F2FE] text-[#0C4A6E] flex items-center justify-center shrink-0">
+                  <Box className="w-5 h-5" />
                 </div>
-                <div className="text-xs text-[#434655]">
-                  {dueCubesCount} due / overdue test(s)
+                <div>
+                  <div className="font-headline font-bold text-sm text-[#191C1E]">
+                    Cube Tests
+                  </div>
+                  <div className="text-xs text-[#434655]">
+                    {dueCubesCount} due / overdue test(s)
+                  </div>
                 </div>
               </div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-[#747686]" />
-          </Link>
+              <ChevronRight className="w-4 h-4 text-[#747686]" />
+            </Link>
+          )}
         </div>
       </div>
     </MobileShell>

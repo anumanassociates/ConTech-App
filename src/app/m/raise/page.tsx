@@ -121,7 +121,7 @@ function MobileRaiseRfiInner() {
     e.target.value = "";
   };
 
-  const handleSave = (submitNow: boolean) => {
+  const handleSave = async (submitNow: boolean) => {
     if (activity === "Other" && !otherActivity.trim()) {
       setErrors(["Please specify the activity details in the 'Other' text box."]);
       return;
@@ -130,7 +130,7 @@ function MobileRaiseRfiInner() {
     const resolvedActivityName =
       activity === "Other" ? otherActivity.trim() : `${activity} Inspection`;
 
-    const res = createOrUpdateDraftRfi({
+    const res = await createOrUpdateDraftRfi({
       projectId: project.id,
       rfiId: existingRfi?.id,
       submitNow,

@@ -55,6 +55,8 @@ export default function ProjectCubeBoardPage({
     wbsNodes,
     cubeSamples,
     currentUser,
+    hasProjectAccess,
+    isProjectContractorMember,
     getProjectCubeSettings,
     updateCubeSettings,
     registerCubeSample,
@@ -108,16 +110,23 @@ export default function ProjectCubeBoardPage({
     );
   }
 
-  const isContractor =
-    currentUser.role === "contractor_engineer" ||
-    currentUser.role === "pm_contractor";
-  const canRegister =
-    currentUser.role === "qc_inspector" ||
-    currentUser.role === "qc_lead" ||
-    currentUser.role === "pm_qc" ||
-    currentUser.role === "admin";
+  if (!hasProjectAccess(id, "cube", "view")) {
+    return (
+      <WebShell projectId={id}>
+        <div className="p-4 rounded-[8px] bg-[#FFDAD6] border border-[#FCA5A5] text-xs font-bold text-[#93000A]">
+          Access restricted: Your project group does not include Cube Testing access.
+        </div>
+      </WebShell>
+    );
+  }
+
+  const isContractor = isProjectContractorMember(id);
+  const canRegister = hasProjectAccess(id, "cube", "create") && !isContractor;
   const canEditSettings =
-    currentUser.role === "admin" || currentUser.role === "qc_lead";
+    hasProjectAccess(id, "cube", "admin") ||
+    hasProjectAccess(id, "projectSetup", "admin") ||
+    currentUser.role === "admin" ||
+    currentUser.role === "qc_lead";
 
   const scopedSamples = cubeSamples
     .filter((s) => s.projectId === id)
@@ -172,11 +181,11 @@ export default function ProjectCubeBoardPage({
     e.target.value = "";
   };
 
-  const handleRegister = (e: React.FormEvent) => {
+  const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setRegError("");
     const wbsPath = wbsSelection.wbsPath || "Project Location";
-    const res = registerCubeSample({
+    const res = await registerCubeSample({
       projectId: id,
       rfiId: linkedRfiId || undefined,
       wbsNodeId: wbsSelection.wbsNodeId,
@@ -890,8 +899,8 @@ export default function ProjectCubeBoardPage({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  updateCubeSettings(id, {
+                onClick={async () => {
+                  const res = await updateCubeSettings(id, {
                     cubeSizeMm: cubeSize,
                     target7dPct: target7d,
                     target14dPct: target14d,
@@ -900,6 +909,9 @@ export default function ProjectCubeBoardPage({
                       .map((x) => x.trim())
                       .filter(Boolean),
                   });
+                  if (!res.ok && res.error) {
+                    setRegError(res.error);
+                  }
                   setShowSettings(false);
                 }}
                 className="px-4 py-2 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"

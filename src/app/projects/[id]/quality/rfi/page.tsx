@@ -39,6 +39,8 @@ export default function ProjectQualityRfiPage({
     rfis,
     wbsNodes,
     currentUser,
+    hasProjectAccess,
+    isProjectContractorMember,
     createOrUpdateDraftRfi,
   } = useApp();
 
@@ -81,13 +83,15 @@ export default function ProjectQualityRfiPage({
     return rfi.revisions.find((r) => r.revisionNo === rfi.currentRevision - 1);
   };
 
+  const isContractor = isProjectContractorMember(id);
   const scopedRfis = rfis.filter(
-    (r) => r.projectId === id && canUserSeeRfi(r, currentUser, currentUser.role)
+    (r) => r.projectId === id && canUserSeeRfi(r, currentUser, currentUser.role, isContractor)
   );
 
   const isAdminOrManagement =
     currentUser.role === "admin" ||
     currentUser.role === "pm_qc" ||
+    hasProjectAccess(id, "qcQueue", "view") ||
     currentUser.department === "Management" ||
     currentUser.department === "CXO" ||
     currentUser.department === "PM";
@@ -99,7 +103,7 @@ export default function ProjectQualityRfiPage({
       return r.status === "Approved" || r.status === "Approved with comments";
     }
     if (statusFilter === "Assigned") {
-      if (r.status !== "Assigned") return false;
+      if (r.status !== "Assigned" && r.status !== "In Review") return false;
       return isAdminOrManagement ? true : r.assignedToPersonId === currentUser.id;
     }
     if (statusFilter === "Returned") {
@@ -186,7 +190,7 @@ export default function ProjectQualityRfiPage({
     e.target.value = "";
   };
 
-  const handleSave = (submitNow: boolean) => {
+  const handleSave = async (submitNow: boolean) => {
     if (activity === "Other" && !otherActivity.trim()) {
       setFormErrors(["Please specify the activity details in the 'Other' text box."]);
       return;
@@ -199,7 +203,7 @@ export default function ProjectQualityRfiPage({
         ? otherActivity.trim()
         : `${activity} Inspection`;
 
-    const res = createOrUpdateDraftRfi({
+    const res = await createOrUpdateDraftRfi({
       projectId: id,
       rfiId: editingRfiId,
       submitNow,
@@ -299,9 +303,7 @@ export default function ProjectQualityRfiPage({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {(currentUser.role === "qc_lead" ||
-              currentUser.role === "pm_qc" ||
-              currentUser.role === "admin") && (
+            {hasProjectAccess(id, "qcQueue", "view") && (
               <Link
                 href={`/projects/${id}/quality/queue`}
                 className="px-3.5 py-2 rounded-[6px] border border-[#C4C5D7] bg-[#FFFFFF] hover:bg-[#F2F4F6] text-xs font-bold text-[#191C1E]"
@@ -309,14 +311,16 @@ export default function ProjectQualityRfiPage({
                 QC Lead Queue
               </Link>
             )}
-            <button
-              type="button"
-              onClick={openNewModal}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[6px] bg-[#0037B0] hover:bg-[#1D4ED8] text-white text-xs font-bold"
-            >
-              <Plus className="w-4 h-4" />
-              RFI
-            </button>
+            {hasProjectAccess(id, "rfi", "create") && (
+              <button
+                type="button"
+                onClick={openNewModal}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[6px] bg-[#0037B0] hover:bg-[#1D4ED8] text-white text-xs font-bold"
+              >
+                <Plus className="w-4 h-4" />
+                RFI
+              </button>
+            )}
           </div>
         </div>
 

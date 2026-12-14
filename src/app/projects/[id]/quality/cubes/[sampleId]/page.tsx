@@ -23,6 +23,8 @@ export default function CubeSampleDetailPage({
     projects,
     cubeSamples,
     currentUser,
+    hasProjectAccess,
+    isProjectContractorMember,
     getProjectCubeSettings,
     enterCubeTestResult,
     approveCubeCorrection,
@@ -45,8 +47,10 @@ export default function CubeSampleDetailPage({
 
   // Correction modal
   const [correctAge, setCorrectAge] = useState<CubeAgeDays | null>(null);
+  const [correctLabType, setCorrectLabType] = useState("Site Lab");
   const [correctReason, setCorrectReason] = useState("");
   const [correctLoads, setCorrectLoads] = useState<[string, string, string]>(["", "", ""]);
+  const [correctStrengths, setCorrectStrengths] = useState<[string, string, string]>(["", "", ""]);
 
   // Head review & Core state
   const [invType, setInvType] = useState<"Core test" | "Non-destructive / Other">("Core test");
@@ -66,9 +70,7 @@ export default function CubeSampleDetailPage({
     );
   }
 
-  const isContractor =
-    currentUser.role === "contractor_engineer" ||
-    currentUser.role === "pm_contractor";
+  const isContractor = isProjectContractorMember(id);
   if (isContractor && sample.contractorOrgId !== currentUser.orgId) {
     return (
       <WebShell projectId={id}>
@@ -82,11 +84,13 @@ export default function CubeSampleDetailPage({
   const settings = getProjectCubeSettings(id);
   const dueSummary = getSampleDueSummary(sample);
   const canEnterTest =
-    currentUser.role === "qc_inspector" ||
-    currentUser.role === "qc_lead" ||
+    (hasProjectAccess(id, "cube", "edit") && !isContractor) ||
     currentUser.role === "admin";
   const isHeadOrAdmin =
-    currentUser.role === "pm_qc" || currentUser.role === "admin";
+    hasProjectAccess(id, "cube", "admin") ||
+    hasProjectAccess(id, "qcQueue", "admin") ||
+    currentUser.role === "pm_qc" ||
+    currentUser.role === "admin";
 
   const previewSpecimens = ([0, 1, 2] as const).map((i) => {
     const val =
@@ -119,11 +123,11 @@ export default function CubeSampleDetailPage({
     reader.readAsDataURL(file);
   };
 
-  const handleTestSubmit = (e: React.FormEvent) => {
+  const handleTestSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setEntryError("");
     setEntryMsg("");
-    const res = enterCubeTestResult({
+    const res = await enterCubeTestResult({
       sampleId: sample.id,
       ageDays,
       testDate: `${testDate}T12:00:00.000Z`,
@@ -288,10 +292,16 @@ export default function CubeSampleDetailPage({
                               type="button"
                               onClick={() => {
                                 setCorrectAge(res.ageDays);
+                                setCorrectLabType(res.labType || "Site Lab");
                                 setCorrectLoads([
                                   String(res.specimens[0]?.loadKn ?? ""),
                                   String(res.specimens[1]?.loadKn ?? ""),
                                   String(res.specimens[2]?.loadKn ?? ""),
+                                ]);
+                                setCorrectStrengths([
+                                  String(res.specimens[0]?.strengthMpa ?? ""),
+                                  String(res.specimens[1]?.strengthMpa ?? ""),
+                                  String(res.specimens[2]?.strengthMpa ?? ""),
                                 ]);
                               }}
                               className="text-xs font-bold text-[#0037B0] underline"
@@ -576,9 +586,9 @@ export default function CubeSampleDetailPage({
                   />
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       setHeadError("");
-                      const r = orderCubeInvestigation(sample.id, invType, invReason);
+                      const r = await orderCubeInvestigation(sample.id, invType, invReason);
                       if (!r.ok) setHeadError(r.error ?? "Error");
                       else setInvReason("");
                     }}
@@ -625,10 +635,10 @@ export default function CubeSampleDetailPage({
                   </label>
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       setHeadError("");
                       const nums = coreInputs.map(Number).filter((n) => n > 0);
-                      const r = enterCoreResults(sample.id, nums, coreReport);
+                      const r = await enterCoreResults(sample.id, nums, coreReport);
                       if (!r.ok) setHeadError(r.error ?? "Error");
                     }}
                     className="w-full py-2 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
@@ -679,9 +689,9 @@ export default function CubeSampleDetailPage({
                     </label>
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={async () => {
                         setHeadError("");
-                        const r = recordCubeFinalDecision(
+                        const r = await recordCubeFinalDecision(
                           sample.id,
                           finalDecision,
                           finalReason,
@@ -723,30 +733,45 @@ export default function CubeSampleDetailPage({
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
           <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] max-w-md w-full p-5 space-y-3">
             <h3 className="font-headline font-bold text-base">
-              Approve Correction — {correctAge}-Day Result
+              Approve Correction — {correctAge}-Day Result ({correctLabType})
             </h3>
             <div className="grid grid-cols-3 gap-2">
-              {[0, 1, 2].map((i) => (
-                <input
-                  key={i}
-                  type="number"
-                  step="0.1"
-                  placeholder={`Cube ${i + 1} kN`}
-                  value={correctLoads[i]}
-                  onChange={(e) =>
-                    setCorrectLoads((prev) => {
-                      const next: [string, string, string] = [...prev] as [
-                        string,
-                        string,
-                        string
-                      ];
-                      next[i] = e.target.value;
-                      return next;
-                    })
-                  }
-                  className="px-2 py-1.5 rounded border border-[#C4C5D7] font-mono-tabular text-xs"
-                />
-              ))}
+              {[0, 1, 2].map((i) => {
+                const isSite = correctLabType === "Site Lab";
+                return (
+                  <input
+                    key={i}
+                    type="number"
+                    step="0.1"
+                    placeholder={`Cube ${i + 1} ${isSite ? "kN" : "MPa"}`}
+                    value={isSite ? correctLoads[i] : correctStrengths[i]}
+                    onChange={(e) => {
+                      if (isSite) {
+                        setCorrectLoads((prev) => {
+                          const next: [string, string, string] = [...prev] as [
+                            string,
+                            string,
+                            string
+                          ];
+                          next[i] = e.target.value;
+                          return next;
+                        });
+                      } else {
+                        setCorrectStrengths((prev) => {
+                          const next: [string, string, string] = [...prev] as [
+                            string,
+                            string,
+                            string
+                          ];
+                          next[i] = e.target.value;
+                          return next;
+                        });
+                      }
+                    }}
+                    className="px-2 py-1.5 rounded border border-[#C4C5D7] font-mono-tabular text-xs"
+                  />
+                );
+              })}
             </div>
             <textarea
               rows={2}
@@ -765,19 +790,34 @@ export default function CubeSampleDetailPage({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  approveCubeCorrection({
+                onClick={async () => {
+                  const isSite = correctLabType === "Site Lab";
+                  const res = await approveCubeCorrection({
                     sampleId: sample.id,
                     ageDays: correctAge,
                     reason: correctReason,
-                    loadsKn: [
-                      Number(correctLoads[0]),
-                      Number(correctLoads[1]),
-                      Number(correctLoads[2]),
-                    ],
+                    loadsKn: isSite
+                      ? [
+                          Number(correctLoads[0]),
+                          Number(correctLoads[1]),
+                          Number(correctLoads[2]),
+                        ]
+                      : undefined,
+                    strengthsMpa: !isSite
+                      ? [
+                          Number(correctStrengths[0]),
+                          Number(correctStrengths[1]),
+                          Number(correctStrengths[2]),
+                        ]
+                      : undefined,
                   });
+                  if (!res.ok) {
+                    setEntryError(res.error ?? "Failed to apply correction.");
+                    return;
+                  }
                   setCorrectAge(null);
                   setCorrectReason("");
+                  setEntryMsg(`${correctAge}-day correction saved.`);
                 }}
                 className="px-3 py-1.5 rounded bg-[#0037B0] text-white text-xs font-bold"
               >

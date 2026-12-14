@@ -85,7 +85,9 @@ export default function LoginPage() {
       setError(res.error ?? "Unable to send reset email");
       return;
     }
-    setInfo(`Password reset link sent to ${email}. Check your inbox.`);
+    setInfo(
+      `Reset request submitted for ${email}. Check Inbox & Spam. Note: Supabase built-in email is rate-limited to 2 emails/hour unless custom SMTP is configured in Supabase Auth settings.`
+    );
   };
 
   return (

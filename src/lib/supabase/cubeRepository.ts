@@ -5,8 +5,14 @@ import {
   CubeResult,
   CubeSample,
   CubeSettings,
+  RfiAttachment,
 } from "../types";
 import { getSupabaseClient } from "./client";
+import {
+  hydrateAttachment,
+  resolveSignedUrlMap,
+  sanitizeAttachmentForDb,
+} from "./repository";
 
 export async function fetchCubeDataFromSupabase(): Promise<{
   cubeSettings: CubeSettings[];
@@ -63,6 +69,24 @@ export async function fetchCubeDataFromSupabase(): Promise<{
     specsByResult.set(sp.result_id, list);
   });
 
+  const cubePaths: string[] = [];
+  (samplesRes.data ?? []).forEach((s) => {
+    const photo = s.casting_photo as RfiAttachment | null;
+    if (photo?.storagePath) cubePaths.push(photo.storagePath);
+  });
+  (resultsRes.data ?? []).forEach((r) => {
+    ((r.attachments ?? []) as RfiAttachment[]).forEach((a) => {
+      if (a.storagePath) cubePaths.push(a.storagePath);
+    });
+  });
+  (invRes.data ?? []).forEach((inv) => {
+    const rep = inv.core_report as RfiAttachment | null;
+    const adv = inv.consultant_advice as RfiAttachment | null;
+    if (rep?.storagePath) cubePaths.push(rep.storagePath);
+    if (adv?.storagePath) cubePaths.push(adv.storagePath);
+  });
+  const signedMap = await resolveSignedUrlMap(cubePaths);
+
   const resultsBySample = new Map<string, CubeResult[]>();
   (resultsRes.data ?? []).forEach((r) => {
     const list = resultsBySample.get(r.sample_id) ?? [];
@@ -75,7 +99,9 @@ export async function fetchCubeDataFromSupabase(): Promise<{
       isValid: r.is_valid,
       isLate: r.is_late,
       labType: r.lab_type,
-      attachments: r.attachments ?? [],
+      attachments: ((r.attachments ?? []) as RfiAttachment[]).map((a) =>
+        hydrateAttachment(a, signedMap)
+      ),
       enteredByPersonId: r.entered_by_person_id ?? undefined,
       enteredByName: r.entered_by_name,
       isLocked: r.is_locked,
@@ -116,10 +142,14 @@ export async function fetchCubeDataFromSupabase(): Promise<{
       coreValues: inv.core_values ?? [],
       coreMeanMpa: inv.core_mean_mpa != null ? Number(inv.core_mean_mpa) : undefined,
       corePassed: inv.core_passed ?? undefined,
-      coreReport: inv.core_report ?? undefined,
+      coreReport: inv.core_report
+        ? hydrateAttachment(inv.core_report as RfiAttachment, signedMap)
+        : undefined,
       finalDecision: inv.final_decision ?? undefined,
       finalReason: inv.final_reason ?? undefined,
-      consultantAdvice: inv.consultant_advice ?? undefined,
+      consultantAdvice: inv.consultant_advice
+        ? hydrateAttachment(inv.consultant_advice as RfiAttachment, signedMap)
+        : undefined,
       decidedByName: inv.decided_by_name ?? undefined,
       decidedAt: inv.decided_at ?? undefined,
       isLocked: inv.is_locked,
@@ -170,7 +200,9 @@ export async function fetchCubeDataFromSupabase(): Promise<{
     slumpMm: s.slump_mm != null ? Number(s.slump_mm) : undefined,
     labType: s.lab_type,
     cubeLabels: s.cube_labels ?? [],
-    castingPhoto: s.casting_photo ?? undefined,
+    castingPhoto: s.casting_photo
+      ? hydrateAttachment(s.casting_photo as RfiAttachment, signedMap)
+      : undefined,
     status: s.status,
     tags: s.tags ?? [],
     due7d: s.due_7d,
@@ -189,47 +221,57 @@ export async function fetchCubeDataFromSupabase(): Promise<{
   return { cubeSettings, cubeSamples };
 }
 
-export async function syncCubeSampleToSupabase(sample: CubeSample): Promise<void> {
+export async function syncCubeSampleToSupabase(
+  sample: CubeSample
+): Promise<{ ok: boolean; error?: string; cubeId?: string }> {
   const supabase = getSupabaseClient();
-  if (!supabase) return;
+  if (!supabase) return { ok: true };
 
-  const { error: sampleErr } = await supabase.from("cube_samples").upsert({
-    id: sample.id,
-    cube_id: sample.cubeId,
-    project_id: sample.projectId,
-    contractor_org_id: sample.contractorOrgId,
-    contractor_org_name: sample.contractorOrgName,
-    rfi_id: sample.rfiId ?? null,
-    rfi_number: sample.rfiNumber ?? null,
-    no_rfi_flag: sample.noRfiFlag,
-    wbs_node_id: sample.wbsNodeId ?? null,
-    wbs_path: sample.wbsPath,
-    element: sample.element,
-    sub_location: sample.subLocation,
-    grade: sample.grade,
-    fck: sample.fck,
-    pour_volume_m3: sample.pourVolumeM3,
-    mix_source: sample.mixSource,
-    supplier_name: sample.supplierName,
-    challan_no: sample.challanNo,
-    cement_type: sample.cementType,
-    casting_at: sample.castingAt,
-    slump_mm: sample.slumpMm ?? null,
-    lab_type: sample.labType,
-    cube_labels: sample.cubeLabels ?? [],
-    casting_photo: sample.castingPhoto ?? null,
-    status: sample.status,
-    tags: sample.tags,
-    due_7d: sample.due7d,
-    due_14d: sample.due14d,
-    due_28d: sample.due28d,
-    created_by_person_id: sample.createdByPersonId ?? null,
-    created_by_name: sample.createdByName,
-    created_at: sample.createdAt,
-    updated_at: sample.updatedAt,
-  });
+  const { data: sampleRow, error: sampleErr } = await supabase
+    .from("cube_samples")
+    .upsert({
+      id: sample.id,
+      cube_id: sample.cubeId,
+      project_id: sample.projectId,
+      contractor_org_id: sample.contractorOrgId,
+      contractor_org_name: sample.contractorOrgName,
+      rfi_id: sample.rfiId ?? null,
+      rfi_number: sample.rfiNumber ?? null,
+      no_rfi_flag: sample.noRfiFlag,
+      wbs_node_id: sample.wbsNodeId ?? null,
+      wbs_path: sample.wbsPath,
+      element: sample.element,
+      sub_location: sample.subLocation,
+      grade: sample.grade,
+      fck: sample.fck,
+      pour_volume_m3: sample.pourVolumeM3,
+      mix_source: sample.mixSource,
+      supplier_name: sample.supplierName,
+      challan_no: sample.challanNo,
+      cement_type: sample.cementType,
+      casting_at: sample.castingAt,
+      slump_mm: sample.slumpMm ?? null,
+      lab_type: sample.labType,
+      cube_labels: sample.cubeLabels ?? [],
+      casting_photo: sample.castingPhoto
+        ? sanitizeAttachmentForDb(sample.castingPhoto)
+        : null,
+      status: sample.status,
+      tags: sample.tags,
+      due_7d: sample.due7d,
+      due_14d: sample.due14d,
+      due_28d: sample.due28d,
+      created_by_person_id: sample.createdByPersonId ?? null,
+      created_by_name: sample.createdByName,
+      created_at: sample.createdAt,
+      updated_at: sample.updatedAt,
+    })
+    .select("cube_id")
+    .maybeSingle();
+
   if (sampleErr) {
     console.error("Supabase cube_samples upsert error:", sampleErr.message);
+    return { ok: false, error: sampleErr.message };
   }
 
   for (const res of sample.results) {
@@ -243,7 +285,7 @@ export async function syncCubeSampleToSupabase(sample: CubeSample): Promise<void
         is_valid: res.isValid,
         is_late: res.isLate,
         lab_type: res.labType,
-        attachments: res.attachments,
+        attachments: res.attachments.map(sanitizeAttachmentForDb),
         entered_by_person_id: res.enteredByPersonId ?? null,
         entered_by_name: res.enteredByName,
         is_locked: res.isLocked,
@@ -252,40 +294,51 @@ export async function syncCubeSampleToSupabase(sample: CubeSample): Promise<void
     );
     if (resErr) {
       console.error("Supabase cube_results upsert error:", resErr.message);
+      return { ok: false, error: resErr.message };
     }
 
-    for (const sp of res.specimens) {
-      await supabase.from("cube_specimens").upsert(
-        {
+    if (res.specimens.length > 0) {
+      const { error: specErr } = await supabase.from("cube_specimens").upsert(
+        res.specimens.map((sp) => ({
           result_id: res.id,
           cube_no: sp.cubeNo,
           load_kn: sp.loadKn ?? null,
           size_mm: sp.sizeMm,
           weight_kg: sp.weightKg ?? null,
           strength_mpa: sp.strengthMpa,
-        },
+        })),
         { onConflict: "result_id,cube_no" }
       );
+      if (specErr) {
+        console.error("Supabase cube_specimens upsert error:", specErr.message);
+        return { ok: false, error: specErr.message };
+      }
     }
   }
 
-  for (const ev of sample.evaluations) {
-    await supabase.from("cube_evaluations").upsert({
-      id: ev.id,
-      sample_id: sample.id,
-      eval_scope: ev.evalScope,
-      group_sample_ids: ev.groupSampleIds,
-      rule_version: ev.ruleVersion,
-      required_limit_mpa: ev.requiredLimitMpa,
-      actual_mean_mpa: ev.actualMeanMpa,
-      outcome: ev.outcome,
-      notes: ev.notes ?? null,
-      evaluated_at: ev.evaluatedAt,
-    });
+  if (sample.evaluations.length > 0) {
+    const { error: evalErr } = await supabase.from("cube_evaluations").upsert(
+      sample.evaluations.map((ev) => ({
+        id: ev.id,
+        sample_id: sample.id,
+        eval_scope: ev.evalScope,
+        group_sample_ids: ev.groupSampleIds,
+        rule_version: ev.ruleVersion,
+        required_limit_mpa: ev.requiredLimitMpa,
+        actual_mean_mpa: ev.actualMeanMpa,
+        outcome: ev.outcome,
+        notes: ev.notes ?? null,
+        evaluated_at: ev.evaluatedAt,
+      }))
+    );
+    if (evalErr) {
+      console.error("Supabase cube_evaluations upsert error:", evalErr.message);
+      return { ok: false, error: evalErr.message };
+    }
   }
 
   for (const inv of sample.investigations) {
-    await supabase.from("cube_investigations").upsert({
+    const { error: invErr } = await supabase.from("cube_investigations").upsert({
       id: inv.id,
       sample_id: sample.id,
       investigation_type: inv.investigationType,
@@ -296,22 +349,40 @@ export async function syncCubeSampleToSupabase(sample: CubeSample): Promise<void
       core_values: inv.coreValues,
       core_mean_mpa: inv.coreMeanMpa ?? null,
       core_passed: inv.corePassed ?? null,
-      core_report: inv.coreReport ?? null,
+      core_report: inv.coreReport ? sanitizeAttachmentForDb(inv.coreReport) : null,
       final_decision: inv.finalDecision ?? null,
       final_reason: inv.finalReason ?? null,
-      consultant_advice: inv.consultantAdvice ?? null,
+      consultant_advice: inv.consultantAdvice
+        ? sanitizeAttachmentForDb(inv.consultantAdvice)
+        : null,
       decided_by_name: inv.decidedByName ?? null,
       decided_at: inv.decidedAt ?? null,
       is_locked: inv.isLocked,
     });
+    if (invErr) {
+      console.error("Supabase cube_investigations upsert error:", invErr.message);
+      return { ok: false, error: invErr.message };
+    }
   }
+
+  return { ok: true, cubeId: sampleRow?.cube_id ?? sample.cubeId };
+}
+
+export async function syncCubeSamplesBatchToSupabase(
+  samples: CubeSample[]
+): Promise<{ ok: boolean; error?: string }> {
+  for (const s of samples) {
+    const res = await syncCubeSampleToSupabase(s);
+    if (!res.ok) return res;
+  }
+  return { ok: true };
 }
 
 export async function insertCubeAuditEventToSupabase(
   evt: CubeAuditEvent
-): Promise<void> {
+): Promise<{ ok: boolean; error?: string }> {
   const supabase = getSupabaseClient();
-  if (!supabase) return;
+  if (!supabase) return { ok: true };
   const { error } = await supabase.from("cube_audit_events").insert({
     id: evt.id,
     sample_id: evt.sampleId,
@@ -327,15 +398,17 @@ export async function insertCubeAuditEventToSupabase(
   });
   if (error) {
     console.error("Supabase cube_audit_events insert error:", error.message);
+    return { ok: false, error: error.message };
   }
+  return { ok: true };
 }
 
 export async function syncCubeSettingsToSupabase(
   settings: CubeSettings
-): Promise<void> {
+): Promise<{ ok: boolean; error?: string }> {
   const supabase = getSupabaseClient();
-  if (!supabase) return;
-  await supabase.from("cube_settings").upsert(
+  if (!supabase) return { ok: true };
+  const { error } = await supabase.from("cube_settings").upsert(
     {
       id: settings.id,
       project_id: settings.projectId,
@@ -350,4 +423,9 @@ export async function syncCubeSettingsToSupabase(
     },
     { onConflict: "project_id" }
   );
+  if (error) {
+    console.error("Supabase cube_settings upsert error:", error.message);
+    return { ok: false, error: error.message };
+  }
+  return { ok: true };
 }

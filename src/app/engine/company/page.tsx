@@ -7,28 +7,44 @@ import { WebShell } from "@/components/WebShell";
 import { useApp } from "@/lib/store/AppContext";
 
 export default function EngineCompanyDetailsPage() {
-  const { orgs, currentUser, updateCompanyDetails } = useApp();
-  const primaryOrg = orgs[0];
+  const { tenant, orgs, currentUser, updateCompanyDetails } = useApp();
+  const companySource = tenant ?? orgs[0];
 
-  const [name, setName] = useState(primaryOrg?.name ?? "");
-  const [address, setAddress] = useState(primaryOrg?.address ?? "");
-  const [contact, setContact] = useState(primaryOrg?.contact ?? "");
-  const [logoUrl, setLogoUrl] = useState<string | undefined>(primaryOrg?.logoUrl);
+  const [name, setName] = useState(companySource?.name ?? "");
+  const [address, setAddress] = useState(companySource?.address ?? "");
+  const [contact, setContact] = useState(companySource?.contact ?? "");
+  const [logoUrl, setLogoUrl] = useState<string | undefined>(companySource?.logoUrl);
   const [statusMsg, setStatusMsg] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (primaryOrg) {
-      setName(primaryOrg.name ?? "");
-      setAddress(primaryOrg.address ?? "");
-      setContact(primaryOrg.contact ?? "");
-      setLogoUrl(primaryOrg.logoUrl);
+    if (companySource) {
+      setName(companySource.name ?? "");
+      setAddress(companySource.address ?? "");
+      setContact(companySource.contact ?? "");
+      setLogoUrl(companySource.logoUrl);
     }
-  }, [primaryOrg?.id, primaryOrg?.name, primaryOrg?.address, primaryOrg?.contact, primaryOrg?.logoUrl]);
+  }, [
+    companySource?.id,
+    companySource?.name,
+    companySource?.address,
+    companySource?.contact,
+    companySource?.logoUrl,
+  ]);
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setStatusMsg("Logo must be a PNG, JPEG, or WebP image.");
+      e.target.value = "";
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setStatusMsg("Logo image must be 5 MB or smaller.");
+      e.target.value = "";
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === "string") {

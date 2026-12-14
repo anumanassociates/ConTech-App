@@ -39,11 +39,13 @@ export default function InspectorReviewPage({
     projects,
     rfis,
     currentUser,
+    isProjectContractorMember,
     startReview,
     recordDecision,
     addRfiComment,
     deleteRfi,
     hasProjectAccess,
+    hasProjectNodeAccess,
     withdrawRfi,
     revokeRfi,
   } = useApp();
@@ -69,11 +71,12 @@ export default function InspectorReviewPage({
       currentUser &&
       rfi.status === "Assigned" &&
       (rfi.assignedToPersonId === currentUser.id ||
-        currentUser.role === "qc_lead")
+        currentUser.role === "qc_lead" ||
+        hasProjectAccess(id, "qcQueue", "admin"))
     ) {
-      startReview(rfi.id);
+      void startReview(rfi.id);
     }
-  }, [rfi?.id, rfi?.status, currentUser?.id]);
+  }, [rfi?.id, rfi?.status, currentUser?.id, id]);
 
   if (!project || !rfi || !currentUser) {
     return (
@@ -85,7 +88,8 @@ export default function InspectorReviewPage({
     );
   }
 
-  if (!canUserSeeRfi(rfi, currentUser, currentUser.role)) {
+  const isContractor = isProjectContractorMember(id);
+  if (!canUserSeeRfi(rfi, currentUser, currentUser.role, isContractor)) {
     return (
       <WebShell projectId={id}>
         <div className="p-6 bg-[#FFDAD6] border border-[#FCA5A5] rounded-[8px] text-sm font-bold text-[#93000A]">
@@ -105,9 +109,8 @@ export default function InspectorReviewPage({
     (currentUser.role === "admin" ||
       currentUser.role === "qc_lead" ||
       currentUser.role === "pm_qc" ||
-      (currentUser.role === "qc_inspector" &&
-        rfi.assignedToPersonId === currentUser.id) ||
-      hasProjectAccess(id, "qcQueue", "edit"));
+      (rfi.assignedToPersonId === currentUser.id && hasProjectAccess(id, "rfi", "edit")) ||
+      hasProjectAccess(id, "qcQueue", "admin"));
 
   const canDirectComment =
     currentUser.role === "admin" ||
@@ -119,10 +122,18 @@ export default function InspectorReviewPage({
   const canDeleteRfi =
     currentUser.role === "admin" || hasProjectAccess(id, "rfi", "delete");
 
+  const hasAdminRevokePerm =
+    hasProjectNodeAccess(id, "quality.qcQueue", "admin") ||
+    hasProjectNodeAccess(id, "quality.rfi", "admin");
+
   const handleQcPhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
     Array.from(files).forEach((file) => {
+      if (file.size > 5 * 1024 * 1024) {
+        setError(`${file.name} exceeds 5 MB upload limit.`);
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
         const att: RfiAttachment = {
@@ -140,9 +151,9 @@ export default function InspectorReviewPage({
     e.target.value = "";
   };
 
-  const handleDecision = () => {
+  const handleDecision = async () => {
     setError("");
-    const res = recordDecision(rfi.id, selectedDecision, remarks, qcPhotos);
+    const res = await recordDecision(rfi.id, selectedDecision, remarks, qcPhotos);
     if (!res.ok) {
       setError(res.error ?? "Unable to record decision");
       return;
@@ -192,7 +203,7 @@ export default function InspectorReviewPage({
                 Withdraw RFI
               </button>
             )}
-            {canUserRevoke(rfi, currentUser.role) && (
+            {canUserRevoke(rfi, currentUser.role, hasAdminRevokePerm) && (
               <button
                 type="button"
                 onClick={() => setShowRevokeModal(true)}
@@ -463,8 +474,8 @@ export default function InspectorReviewPage({
                   />
                   <button
                     type="button"
-                    onClick={() => {
-                      const res = addRfiComment(rfi.id, directComment);
+                    onClick={async () => {
+                      const res = await addRfiComment(rfi.id, directComment);
                       if (!res.ok) {
                         setError(res.error ?? "Unable to add comment");
                         return;
@@ -703,9 +714,13 @@ export default function InspectorReviewPage({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  const res = withdrawRfi(rfi.id, withdrawReason);
-                  if (res.ok) setShowWithdrawModal(false);
+                onClick={async () => {
+                  const res = await withdrawRfi(rfi.id, withdrawReason);
+                  if (!res.ok && res.error) {
+                    setError(res.error);
+                  } else if (res.ok) {
+                    setShowWithdrawModal(false);
+                  }
                 }}
                 className="px-4 py-2 rounded-[6px] bg-[#BA1A1A] text-white text-xs font-bold"
               >
@@ -743,9 +758,13 @@ export default function InspectorReviewPage({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  const res = revokeRfi(rfi.id, revokeReason);
-                  if (res.ok) setShowRevokeModal(false);
+                onClick={async () => {
+                  const res = await revokeRfi(rfi.id, revokeReason);
+                  if (!res.ok && res.error) {
+                    setError(res.error);
+                  } else if (res.ok) {
+                    setShowRevokeModal(false);
+                  }
                 }}
                 className="px-4 py-2 rounded-[6px] bg-[#BA1A1A] text-white text-xs font-bold"
               >

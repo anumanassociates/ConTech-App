@@ -14,9 +14,25 @@ export default function ProjectDashboardPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
-  const { projects, rfis, wbsNodes, cubeSamples, currentUser } = useApp();
+  const {
+    projects,
+    rfis,
+    wbsNodes,
+    cubeSamples,
+    currentUser,
+    isHydrated,
+    isProjectContractorMember,
+  } = useApp();
   const [rollupDepth, setRollupDepth] = useState<1 | 2 | "leaf">(1);
   const project = projects.find((p) => p.id === id);
+
+  if (!isHydrated) {
+    return (
+      <WebShell projectId={id}>
+        <div className="h-48 rounded-[8px] border border-[#C4C5D7] bg-[#FFFFFF] animate-pulse" />
+      </WebShell>
+    );
+  }
 
   if (!project || !currentUser) {
     return (
@@ -28,14 +44,12 @@ export default function ProjectDashboardPage({
     );
   }
 
+  const isContractor = isProjectContractorMember(id);
   const scoped = rfis.filter(
-    (r) => r.projectId === id && canUserSeeRfi(r, currentUser, currentUser.role)
+    (r) => r.projectId === id && canUserSeeRfi(r, currentUser, currentUser.role, isContractor)
   );
 
   // Cube Testing Analytics (respecting contractor isolation)
-  const isContractor =
-    currentUser.role === "contractor_engineer" ||
-    currentUser.role === "pm_contractor";
   const scopedCubes = cubeSamples
     .filter((s) => s.projectId === id)
     .filter((s) =>

@@ -62,6 +62,9 @@ export default function ProjectSetupPage({
     deleteProjectGroup,
     fetchTemplateGroups,
     updateProjectSla,
+    hasProjectAccess,
+    hasProjectNodeAccess,
+    isHydrated,
   } = useApp();
 
   const project = projects.find((p) => p.id === id);
@@ -338,6 +341,37 @@ export default function ProjectSetupPage({
       .includes(peopleSearch.toLowerCase())
   );
 
+  const allowedTabs = (["wbs", "people", "quality", "safety"] as const).filter((t) => {
+    if (t === "wbs") return hasProjectNodeAccess(id, "projectSetup.wbs", "view");
+    if (t === "people") return hasProjectNodeAccess(id, "projectSetup.people", "view");
+    if (t === "quality") return hasProjectNodeAccess(id, "projectSetup.qualitySla", "view");
+    return hasProjectAccess(id, "projectSetup", "view");
+  });
+  const activeTab = allowedTabs.includes(tab) ? tab : allowedTabs[0] ?? "wbs";
+
+  if (!isHydrated) {
+    return (
+      <WebShell projectId={id}>
+        <div className="h-40 rounded-[8px] border border-[#C4C5D7] bg-[#FFFFFF] animate-pulse" />
+      </WebShell>
+    );
+  }
+
+  if (!hasProjectAccess(id, "projectSetup", "view")) {
+    return (
+      <WebShell projectId={id}>
+        <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-8 text-center space-y-2">
+          <div className="font-headline font-bold text-base text-[#191C1E]">
+            Access Restricted
+          </div>
+          <p className="text-xs text-[#434655]">
+            Your project permission group does not include Project Setup access.
+          </p>
+        </div>
+      </WebShell>
+    );
+  }
+
   return (
     <WebShell projectId={id}>
       <div className="space-y-6">
@@ -352,13 +386,13 @@ export default function ProjectSetupPage({
 
         {/* Sub-tabs */}
         <div className="flex border-b border-[#C4C5D7] gap-6">
-          {(["wbs", "people", "quality", "safety"] as const).map((t) => (
+          {allowedTabs.map((t) => (
             <button
               key={t}
               type="button"
               onClick={() => setTab(t)}
               className={`pb-2.5 text-sm font-bold capitalize border-b-2 transition-colors ${
-                tab === t
+                activeTab === t
                   ? "border-[#0037B0] text-[#0037B0]"
                   : "border-transparent text-[#434655] hover:text-[#191C1E]"
               }`}
@@ -368,7 +402,7 @@ export default function ProjectSetupPage({
           ))}
         </div>
 
-        {tab === "wbs" && (
+        {activeTab === "wbs" && (
           <div className="space-y-4">
             {/* WBS Architecture Controls */}
             <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -660,7 +694,7 @@ export default function ProjectSetupPage({
           </div>
         )}
 
-        {tab === "people" && (() => {
+        {activeTab === "people" && (() => {
           const thisProjectGroups = projectGroups.filter((g) => g.projectId === id);
           const filteredGroups = thisProjectGroups.filter((g) =>
             g.name.toLowerCase().includes(groupSearch.trim().toLowerCase())
@@ -1403,15 +1437,17 @@ export default function ProjectSetupPage({
             <div className="flex items-center gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => {
-                  updateProjectSla(id, {
+                onClick={async () => {
+                  const res = await updateProjectSla(id, {
                     assignmentHours: slaAssign,
                     reviewHours: slaReview,
                     nearBreachHours: slaWarn,
                     noticePeriodHours: slaNotice,
                   });
-                  setSlaSaved(true);
-                  setTimeout(() => setSlaSaved(false), 2000);
+                  if (res.ok) {
+                    setSlaSaved(true);
+                    setTimeout(() => setSlaSaved(false), 2000);
+                  }
                 }}
                 className="px-4 py-2 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
               >

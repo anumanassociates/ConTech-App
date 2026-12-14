@@ -42,21 +42,35 @@ export function computeCubeStrengthMpa(loadKn: number, sizeMm: number): number {
   return roundToHalf((loadKn * 1000) / area);
 }
 
-/** R4: Due date = casting date + 7, 14, or 28 days */
+const PROJECT_TIMEZONE = "Asia/Kolkata";
+
+/** Convert an ISO timestamp or epoch ms to YYYY-MM-DD in the project timezone */
+export function toProjectDateStr(
+  dateInput: string | number | Date,
+  timeZone: string = PROJECT_TIMEZONE
+): string {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return String(dateInput).slice(0, 10);
+  return new Intl.DateTimeFormat("en-CA", { timeZone }).format(d);
+}
+
+/** R4: Due date = casting date + 7, 14, or 28 calendar days */
 export function computeDueDateIso(castingAtIso: string, ageDays: CubeAgeDays): string {
-  const d = new Date(castingAtIso);
+  const baseStr = toProjectDateStr(castingAtIso);
+  const [y, m, day] = baseStr.split("-").map(Number);
+  const d = new Date(Date.UTC(y, (m || 1) - 1, day || 1, 12, 0, 0));
   d.setUTCDate(d.getUTCDate() + ageDays);
   return d.toISOString();
 }
 
 export function isSameOrAfterCalendarDay(testIso: string, dueIso: string): boolean {
-  const t = testIso.slice(0, 10);
-  const d = dueIso.slice(0, 10);
+  const t = toProjectDateStr(testIso);
+  const d = toProjectDateStr(dueIso);
   return t >= d;
 }
 
 export function isLateTestEntry(testIso: string, dueIso: string): boolean {
-  return testIso.slice(0, 10) > dueIso.slice(0, 10);
+  return toProjectDateStr(testIso) > toProjectDateStr(dueIso);
 }
 
 /** R3: Sample result = average of 3 cubes; if any cube differs from average by > 15%, Invalid */
@@ -233,10 +247,12 @@ export function evaluateGroupOrSmallPour(params: {
     }
   }
 
-  // R7 & R8: Non-overlapping groups of 4 consecutive samples
+  // R7 & R8: Non-overlapping groups of 4 consecutive samples (only evaluate chunks with pending Provisional samples)
   const limitGroup = Math.max(fck + 3, roundToHalf(fck + 0.825 * sigma));
   for (let i = 0; i + 4 <= valid28.length; i += 4) {
     const chunk = valid28.slice(i, i + 4);
+    const hasPendingInChunk = chunk.some((s) => s.status === "Provisional");
+    if (!hasPendingInChunk) continue;
     const avgs = chunk.map(
       (s) => s.results.find((r) => r.ageDays === 28)!.averageMpa
     );
@@ -335,8 +351,8 @@ export function getSampleDueSummary(
   }
 
   const dueDateIso = nextAge === 7 ? sample.due7d : sample.due28d;
-  const todayStr = new Date(nowMs).toISOString().slice(0, 10);
-  const dueStr = dueDateIso.slice(0, 10);
+  const todayStr = toProjectDateStr(nowMs);
+  const dueStr = toProjectDateStr(dueDateIso);
 
   const isOverdue = todayStr > dueStr;
   const isDueToday = todayStr === dueStr;

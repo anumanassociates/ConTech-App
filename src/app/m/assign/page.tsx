@@ -11,15 +11,35 @@ import { getRfiLocationDisplay } from "@/lib/wbs";
 
 function MobileAssignInner() {
   const searchParams = useSearchParams();
-  const { projects, rfis, orgs, people, projectMembers, assignRfi } = useApp();
+  const {
+    projects,
+    rfis,
+    orgs,
+    people,
+    projectMembers,
+    projectGroups,
+    hasProjectAccess,
+    assignRfi,
+  } = useApp();
   const projectId = searchParams.get("projectId") ?? projects[0]?.id ?? "";
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
   const [selectedByRfi, setSelectedByRfi] = useState<Record<string, string>>({});
+  const [assignError, setAssignError] = useState("");
 
   if (!project) {
     return (
       <MobileShell title="Assign RFIs" backHref="/m">
         <div className="text-sm text-[#434655]">Project not found.</div>
+      </MobileShell>
+    );
+  }
+
+  if (!hasProjectAccess(project.id, "qcQueue", "view")) {
+    return (
+      <MobileShell title="Access Restricted" backHref="/m" projectId={project.id}>
+        <div className="p-3 rounded-[6px] bg-[#FFDAD6] text-xs font-bold text-[#93000A]">
+          Your group does not have QC Queue assignment permission.
+        </div>
       </MobileShell>
     );
   }
@@ -36,16 +56,47 @@ function MobileAssignInner() {
     (r) => computeRfiSla(r, project.slaConfig).state === "breached"
   ).length;
 
-  const assignedMemberIds = new Set(
+  const assignedMembersByPerson = new Map(
     projectMembers
       .filter((m) => m.projectId === project.id && m.active)
-      .map((m) => m.personId)
+      .map((m) => [m.personId, m])
+  );
+  const projectGroupsMap = new Map(
+    projectGroups.filter((g) => g.projectId === project.id).map((g) => [g.id, g])
   );
   const qcInspectors = people.filter((p) => {
-    if (p.status !== "Active" || !assignedMemberIds.has(p.id)) return false;
+    if (p.status !== "Active") return false;
+    const mem = assignedMembersByPerson.get(p.id);
+    if (!mem) return false;
     const org = orgs.find((o) => o.id === p.orgId);
-    const isQcTeam = org?.type === "qc_team" || p.department === "QC";
-    return isQcTeam && (p.role === "qc_inspector" || p.role === "qc_lead");
+    if (
+      org?.type === "contractor" ||
+      p.role === "contractor_engineer" ||
+      p.role === "pm_contractor"
+    ) {
+      return false;
+    }
+    const gIds =
+      mem.groupIds && mem.groupIds.length > 0
+        ? mem.groupIds
+        : mem.groupId
+          ? [mem.groupId]
+          : [];
+    const hasQcGroupPerm = gIds.some((gid) => {
+      const g = projectGroupsMap.get(gid);
+      return Boolean(
+        g?.matrix?.["quality.rfi"]?.edit ||
+          g?.matrix?.["quality.qcQueue"]?.edit ||
+          g?.modules.qcQueue
+      );
+    });
+    return (
+      hasQcGroupPerm ||
+      org?.type === "qc_team" ||
+      p.department === "QC" ||
+      p.role === "qc_inspector" ||
+      p.role === "qc_lead"
+    );
   });
 
   const activeCountFor = (personId: string) =>
@@ -66,6 +117,11 @@ function MobileAssignInner() {
       }
     >
       <div className="space-y-3">
+        {assignError && (
+          <div className="p-2.5 rounded-[6px] bg-[#FFDAD6] border border-[#FCA5A5] text-xs font-bold text-[#93000A]">
+            {assignError}
+          </div>
+        )}
         {unassigned.length === 0 ? (
           <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] p-6 text-center text-xs text-[#434655]">
             No unassigned RFIs in the queue.
@@ -143,7 +199,13 @@ function MobileAssignInner() {
                       </select>
                       <button
                         type="button"
-                        onClick={() => assignRfi(rfi.id, chosenId)}
+                        onClick={async () => {
+                          setAssignError("");
+                          const res = await assignRfi(rfi.id, chosenId);
+                          if (!res.ok) {
+                            setAssignError(res.error ?? "Failed to assign RFI.");
+                          }
+                        }}
                         className="w-full py-2 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
                       >
                         Confirm assignment

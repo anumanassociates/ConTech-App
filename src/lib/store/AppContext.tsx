@@ -18,6 +18,7 @@ import {
   GroupPermissionAction,
   InviteCode,
   Organization,
+  PermissionNodeKey,
   Project,
   ProjectGroup,
   ProjectGroupMatrix,
@@ -28,6 +29,7 @@ import {
   RfiRecord,
   RfiRevision,
   RfiStatus,
+  Tenant,
   UserRole,
   WbsExecutionMode,
   WbsMode,
@@ -42,6 +44,7 @@ import {
 } from "../wbs";
 import {
   createAuditEvent,
+  getActiveDelegator,
   validateRevisionForSubmit,
 } from "../workflow";
 import { getSupabaseClient, isSupabaseConfigured } from "../supabase/client";
@@ -68,6 +71,7 @@ import {
 import {
   fetchCubeDataFromSupabase,
   insertCubeAuditEventToSupabase,
+  syncCubeSamplesBatchToSupabase,
   syncCubeSampleToSupabase,
   syncCubeSettingsToSupabase,
 } from "../supabase/cubeRepository";
@@ -86,6 +90,7 @@ import {
 } from "./seed";
 
 interface AppState {
+  tenant: Tenant | null;
   orgs: Organization[];
   people: CompanyPerson[];
   projects: Project[];
@@ -103,6 +108,7 @@ interface AppState {
 
 interface AppContextValue extends AppState {
   isCloudConnected: boolean;
+  isHydrated: boolean;
   currentUser: CompanyPerson | null;
   currentOrg: Organization | null;
   signIn: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
@@ -121,15 +127,16 @@ interface AppContextValue extends AppState {
     p: Omit<Project, "id" | "modules" | "slaConfig" | "pmName" | "wbsMode"> & {
       wbsMode?: WbsMode;
     }
-  ) => Project;
-  deleteProject: (projectId: string) => void;
+  ) => Promise<{ ok: boolean; project?: Project; error?: string }>;
+  deleteProject: (projectId: string) => Promise<{ ok: boolean; error?: string }>;
   addPerson: (
     p: Omit<CompanyPerson, "id">,
     initialPassword?: string
   ) => Promise<{ ok: boolean; message?: string }>;
   updatePerson: (
     personId: string,
-    patch: Partial<Omit<CompanyPerson, "id">>
+    patch: Partial<Omit<CompanyPerson, "id">>,
+    newPassword?: string
   ) => Promise<{ ok: boolean; error?: string }>;
   updateCompanyDetails: (patch: {
     name: string;
@@ -137,7 +144,7 @@ interface AppContextValue extends AppState {
     contact?: string;
     logoUrl?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
-  togglePersonStatus: (personId: string) => void;
+  togglePersonStatus: (personId: string) => Promise<{ ok: boolean; error?: string }>;
   toggleProjectMember: (
     projectId: string,
     personId: string
@@ -168,6 +175,12 @@ interface AppContextValue extends AppState {
     module: ProjectModuleKey,
     action?: GroupPermissionAction
   ) => boolean;
+  hasProjectNodeAccess: (
+    projectId: string,
+    nodeKey: PermissionNodeKey,
+    action?: GroupPermissionAction
+  ) => boolean;
+  isProjectContractorMember: (projectId: string) => boolean;
   addWbsNode: (node: {
     projectId: string;
     parentId: string | null;
@@ -196,23 +209,27 @@ interface AppContextValue extends AppState {
     rfiId?: string;
     revision: Omit<RfiRevision, "revisionNo" | "status" | "isLocked">;
     submitNow: boolean;
-  }) => { ok: boolean; errors?: string[]; rfi?: RfiRecord };
-  assignRfi: (rfiId: string, inspectorId: string, reason?: string) => void;
-  startReview: (rfiId: string) => void;
+  }) => Promise<{ ok: boolean; errors?: string[]; rfi?: RfiRecord }>;
+  assignRfi: (
+    rfiId: string,
+    inspectorId: string,
+    reason?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  startReview: (rfiId: string) => Promise<{ ok: boolean; error?: string }>;
   recordDecision: (
     rfiId: string,
     decision: DecisionOutcome,
     officialRemarks: string,
     qcAttachments?: RfiAttachment[]
-  ) => { ok: boolean; error?: string };
-  addRfiComment: (rfiId: string, text: string) => { ok: boolean; error?: string };
+  ) => Promise<{ ok: boolean; error?: string }>;
+  addRfiComment: (rfiId: string, text: string) => Promise<{ ok: boolean; error?: string }>;
   deleteRfi: (rfiId: string) => Promise<{ ok: boolean; error?: string }>;
-  withdrawRfi: (rfiId: string, reason: string) => { ok: boolean; error?: string };
-  revokeRfi: (rfiId: string, reason: string) => { ok: boolean; error?: string };
-  addDelegation: (d: Omit<Delegation, "id">) => void;
-  updateProjectSla: (projectId: string, slaConfig: Project["slaConfig"]) => void;
+  withdrawRfi: (rfiId: string, reason: string) => Promise<{ ok: boolean; error?: string }>;
+  revokeRfi: (rfiId: string, reason: string) => Promise<{ ok: boolean; error?: string }>;
+  addDelegation: (d: Omit<Delegation, "id">) => Promise<{ ok: boolean; error?: string }>;
+  updateProjectSla: (projectId: string, slaConfig: Project["slaConfig"]) => Promise<{ ok: boolean; error?: string }>;
   getProjectCubeSettings: (projectId: string) => CubeSettings;
-  updateCubeSettings: (projectId: string, patch: Partial<CubeSettings>) => void;
+  updateCubeSettings: (projectId: string, patch: Partial<CubeSettings>) => Promise<{ ok: boolean; error?: string }>;
   registerCubeSample: (params: {
     projectId: string;
     contractorOrgId?: string;
@@ -232,7 +249,7 @@ interface AppContextValue extends AppState {
     labType: string;
     cubeLabels?: string[];
     castingPhoto?: RfiAttachment;
-  }) => { ok: boolean; error?: string; sample?: CubeSample };
+  }) => Promise<{ ok: boolean; error?: string; sample?: CubeSample }>;
   enterCubeTestResult: (params: {
     sampleId: string;
     ageDays: CubeAgeDays;
@@ -242,30 +259,30 @@ interface AppContextValue extends AppState {
     strengthsMpa?: [number, number, number];
     weightsKg?: [number | undefined, number | undefined, number | undefined];
     attachments: RfiAttachment[];
-  }) => { ok: boolean; error?: string };
+  }) => Promise<{ ok: boolean; error?: string }>;
   approveCubeCorrection: (params: {
     sampleId: string;
     ageDays: CubeAgeDays;
     reason: string;
     loadsKn?: [number, number, number];
     strengthsMpa?: [number, number, number];
-  }) => { ok: boolean; error?: string };
+  }) => Promise<{ ok: boolean; error?: string }>;
   orderCubeInvestigation: (
     sampleId: string,
     investigationType: "Core test" | "Non-destructive / Other",
     reason: string
-  ) => { ok: boolean; error?: string };
+  ) => Promise<{ ok: boolean; error?: string }>;
   enterCoreResults: (
     sampleId: string,
     coreValues: number[],
     coreReport?: RfiAttachment
-  ) => { ok: boolean; error?: string };
+  ) => Promise<{ ok: boolean; error?: string }>;
   recordCubeFinalDecision: (
     sampleId: string,
     decision: CubeFinalDecision,
     reason: string,
     consultantAdvice?: RfiAttachment
-  ) => { ok: boolean; error?: string };
+  ) => Promise<{ ok: boolean; error?: string }>;
   resetDemoData: () => void;
 }
 
@@ -323,6 +340,12 @@ function newUuid(): string {
 const cloudMode = isSupabaseConfigured();
 
 const initialState: AppState = {
+  tenant: cloudMode
+    ? null
+    : {
+        id: "demo-tenant",
+        name: SEED_ORGS[0]?.name ?? "Anuman Associates",
+      },
   orgs: cloudMode ? [] : SEED_ORGS,
   people: cloudMode ? [] : SEED_PEOPLE,
   projects: cloudMode ? [] : SEED_PROJECTS,
@@ -347,37 +370,55 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    async function hydrateCloud() {
+      const sb = getSupabaseClient();
+      if (!isSupabaseConfigured() || !sb) return;
+      setIsCloudConnected(true);
+      const userRes = await sb.auth.getUser();
+      const authUser = userRes.data.user;
+      if (!authUser) {
+        if (active) {
+          setState({ ...initialState, currentUserId: null });
+          setHydrated(true);
+        }
+        return;
+      }
+      const [cloudData, cubeData] = await Promise.all([
+        fetchAllAppDataFromSupabase(),
+        fetchCubeDataFromSupabase(),
+      ]);
+      if (active && cloudData) {
+        const matched = cloudData.people.find(
+          (p) =>
+            p.status === "Active" &&
+            p.email.toLowerCase() === (authUser.email ?? "").toLowerCase()
+        );
+        if (!matched) {
+          await sb.auth.signOut();
+          setState({ ...initialState, currentUserId: null });
+          setHydrated(true);
+          return;
+        }
+        setState((prev) => ({
+          ...prev,
+          ...cloudData,
+          ...(cubeData ?? { cubeSettings: [], cubeSamples: [] }),
+          currentUserId: matched.id,
+        }));
+      }
+      if (active) setHydrated(true);
+    }
+
     async function init() {
       const sb = getSupabaseClient();
       if (isSupabaseConfigured() && sb) {
-        setIsCloudConnected(true);
-        const sessionRes = await sb.auth.getSession();
-        const authUser = sessionRes.data.session?.user;
-        if (!authUser) {
-          if (active) {
-            setState((prev) => ({ ...prev, currentUserId: null }));
-            setHydrated(true);
-          }
-          return;
+        // Ensure legacy full-state cloud dump is wiped from localStorage
+        try {
+          localStorage.removeItem(STORAGE_KEY);
+        } catch {
+          // ignore
         }
-        const [cloudData, cubeData] = await Promise.all([
-          fetchAllAppDataFromSupabase(),
-          fetchCubeDataFromSupabase(),
-        ]);
-        if (active && cloudData) {
-          const matched = cloudData.people.find(
-            (p) =>
-              p.status === "Active" &&
-              p.email.toLowerCase() === (authUser.email ?? "").toLowerCase()
-          );
-          setState((prev) => ({
-            ...prev,
-            ...(cloudData.orgs.length > 0 ? cloudData : {}),
-            ...(cubeData ?? { cubeSettings: [], cubeSamples: [] }),
-            currentUserId: matched?.id ?? null,
-          }));
-        }
-        if (active) setHydrated(true);
+        await hydrateCloud();
         return;
       }
       try {
@@ -391,14 +432,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       if (active) setHydrated(true);
     }
-    init();
+    void init();
+
+    const sb = getSupabaseClient();
+    const authSub =
+      isSupabaseConfigured() && sb
+        ? sb.auth.onAuthStateChange((event) => {
+            if (event === "SIGNED_OUT") {
+              setState({ ...initialState, currentUserId: null });
+            } else if (event === "TOKEN_REFRESHED") {
+              void hydrateCloud();
+            }
+          }).data.subscription
+        : null;
+
+    let lastSyncAt = Date.now();
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (now - lastSyncAt < 10_000) return;
+      lastSyncAt = now;
+      if (isSupabaseConfigured()) {
+        void hydrateCloud();
+      }
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("focus", handleVisibilityOrFocus);
+      document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    }
+
     return () => {
       active = false;
+      authSub?.unsubscribe();
+      if (typeof window !== "undefined") {
+        window.removeEventListener("focus", handleVisibilityOrFocus);
+        document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      }
     };
   }, []);
 
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || isSupabaseConfigured()) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
@@ -427,12 +501,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           error: error?.message ?? "Invalid email or password.",
         };
       }
-      // Refresh latest people & project_members from Supabase
-      const fresh = await fetchAllAppDataFromSupabase();
-      const peopleList = fresh?.people ?? state.people;
-      const membersList = fresh?.projectMembers ?? state.projectMembers;
+      // Bind auth_user_id atomically via SECURITY DEFINER RPC, then fetch fresh cloud state
+      await sb.rpc("link_my_auth_person").then(
+        () => undefined,
+        () => undefined
+      );
+      const [fresh, cubeFresh] = await Promise.all([
+        fetchAllAppDataFromSupabase(),
+        fetchCubeDataFromSupabase(),
+      ]);
 
-      const found = peopleList.find(
+      if (!fresh) {
+        const { data: directPerson, error: directErr } = await sb
+          .from("company_people")
+          .select("*")
+          .ilike("email", cleanEmail)
+          .maybeSingle();
+        await sb.auth.signOut();
+        return {
+          ok: false,
+          error: directErr
+            ? `Database access error: ${directErr.message}`
+            : directPerson
+              ? "Signed in to Auth, but failed to load project workspace data. Please retry or check Supabase migrations."
+              : "Your email is not registered in Company People. Contact your Admin.",
+        };
+      }
+
+      const found = fresh.people.find(
         (p) => p.email.toLowerCase() === cleanEmail
       );
       if (!found) {
@@ -449,15 +545,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           error: "Your account is In-Active. Contact your organization Admin.",
         };
       }
-      // Link auth_user_id if not yet linked
-      void sb
-        .from("company_people")
-        .update({ auth_user_id: data.user.id })
-        .eq("id", found.id);
 
       setState((s) => ({
         ...s,
         ...(fresh ?? {}),
+        ...(cubeFresh ?? {}),
         currentUserId: found.id,
       }));
       return { ok: true };
@@ -488,71 +580,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }) => {
     const cleanEmail = email.trim().toLowerCase();
     const sb = getSupabaseClient();
-    let codeObj = state.inviteCodes.find(
+
+    if (isSupabaseConfigured() && sb) {
+      const resp = await fetch("/api/auth/redeem-invite", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          inviteCode: inviteCode.trim(),
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+          email: cleanEmail,
+          phone: phone.trim(),
+          password,
+        }),
+      });
+      const result = (await resp.json()) as {
+        ok?: boolean;
+        error?: string;
+        needsVerification?: boolean;
+      };
+      if (!result.ok) {
+        return { ok: false, error: result.error ?? "Invite sign up failed." };
+      }
+      if (!result.needsVerification) {
+        await signIn(cleanEmail, password);
+      }
+      return { ok: true, needsVerification: Boolean(result.needsVerification) };
+    }
+
+    // Local demo mode fallback
+    const codeObj = state.inviteCodes.find(
       (c) =>
         c.code.toUpperCase() === inviteCode.trim().toUpperCase() &&
         !c.usedByEmail &&
         new Date(c.expiresAt).getTime() > Date.now()
     );
-
-    if (isSupabaseConfigured() && sb) {
-      const cleanCode = inviteCode.trim();
-      const { data: dbCodes, error: dbCodeErr } = await sb
-        .from("invite_codes")
-        .select("*")
-        .ilike("code", cleanCode)
-        .limit(1);
-      if (dbCodeErr) {
-        return { ok: false, error: `Could not verify invite code: ${dbCodeErr.message}` };
-      }
-      const dbCode = dbCodes?.[0];
-      if (!dbCode) {
-        return { ok: false, error: "Invite code not found. Check the code with your Admin." };
-      }
-      if (dbCode.used_by_email) {
-        return { ok: false, error: "This invite code has already been used." };
-      }
-      if (new Date(dbCode.expires_at).getTime() <= Date.now()) {
-        return { ok: false, error: "This invite code has expired." };
-      }
-      codeObj = {
-        id: dbCode.id,
-        code: dbCode.code,
-        projectId: dbCode.project_id,
-        orgId: dbCode.org_id,
-        role: dbCode.role,
-        discipline: dbCode.discipline ?? undefined,
-        createdAt: dbCode.created_at,
-        expiresAt: dbCode.expires_at,
-        usedByEmail: dbCode.used_by_email ?? undefined,
-      };
-    }
-
     if (!codeObj) {
       return { ok: false, error: "Invalid, expired, or already-used invite code." };
     }
-
-    let authUserId: string | undefined;
-    let needsVerification = false;
-
-    if (isSupabaseConfigured() && sb) {
-      const { data, error } = await sb.auth.signUp({
-        email: cleanEmail,
-        password,
-        options: {
-          data: {
-            first_name: firstName.trim(),
-            last_name: lastName.trim(),
-          },
-        },
-      });
-      if (error) {
-        return { ok: false, error: error.message };
-      }
-      authUserId = data.user?.id;
-      needsVerification = !data.session;
-    }
-
     const newId = newUuid();
     const newPerson: CompanyPerson = {
       id: newId,
@@ -562,7 +627,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       lastName: lastName.trim(),
       email: cleanEmail,
       phone: phone.trim(),
-      designation: codeObj.role === "contractor_engineer" ? "Engineer" : "QC Inspector",
+      designation: codeObj.role === "contractor_engineer" ? "Engineer" : "Staff",
       department: codeObj.role === "contractor_engineer" ? "Contractor" : "QC",
       role: codeObj.role,
       discipline: codeObj.discipline,
@@ -576,46 +641,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       discipline: codeObj.discipline,
       active: true,
     };
-
-    if (sb) {
-      const { error: personErr } = await sb.from("company_people").insert({
-        id: newPerson.id,
-        auth_user_id: authUserId ?? null,
-        org_id: newPerson.orgId,
-        employee_id: newPerson.employeeId,
-        first_name: newPerson.firstName,
-        last_name: newPerson.lastName,
-        phone: newPerson.phone,
-        email: newPerson.email,
-        designation: newPerson.designation,
-        department: newPerson.department,
-        role: newPerson.role,
-        discipline: newPerson.discipline ?? null,
-        status: newPerson.status,
-      });
-      if (personErr) {
-        return { ok: false, error: `Failed to register profile: ${personErr.message}` };
-      }
-      const { error: memberErr } = await sb.from("project_members").insert({
-        id: newMember.id,
-        project_id: newMember.projectId,
-        person_id: newMember.personId,
-        role: newMember.role,
-        discipline: newMember.discipline ?? null,
-        active: true,
-      });
-      if (memberErr) {
-        console.error("invite project_members insert error:", memberErr.message);
-      }
-      const { error: invErr } = await sb
-        .from("invite_codes")
-        .update({ used_by_email: cleanEmail })
-        .eq("id", codeObj.id);
-      if (invErr) {
-        console.error("invite_codes mark used error:", invErr.message);
-      }
-    }
-
     setState((s) => ({
       ...s,
       people: [...s.people, newPerson],
@@ -623,15 +648,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       inviteCodes: s.inviteCodes.map((c) =>
         c.id === codeObj.id ? { ...c, usedByEmail: cleanEmail } : c
       ),
-      currentUserId: needsVerification ? null : newId,
+      currentUserId: newId,
     }));
-    return { ok: true, needsVerification };
+    return { ok: true, needsVerification: false };
   };
 
   const signOut: AppContextValue["signOut"] = async () => {
     const sb = getSupabaseClient();
     if (sb) await sb.auth.signOut();
-    setState((s) => ({ ...s, currentUserId: null }));
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    if (isSupabaseConfigured()) {
+      setState({ ...initialState, currentUserId: null });
+    } else {
+      setState((s) => ({ ...s, currentUserId: null }));
+    }
   };
 
   const resetPassword: AppContextValue["resetPassword"] = async (email) => {
@@ -651,13 +685,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return { ok: true };
   };
 
-  const createProject: AppContextValue["createProject"] = (p) => {
+  const createProject: AppContextValue["createProject"] = async (p) => {
+    if (currentUser?.role !== "admin") {
+      return { ok: false, error: "Only Admin can create projects." };
+    }
+    if (p.endDate < p.startDate) {
+      return { ok: false, error: "Project end date must be on or after start date." };
+    }
     const projId = newUuid();
+    const tenantId = currentUser.tenantId ?? state.tenant?.id;
     const proj: Project = {
       ...p,
+      tenantId,
       wbsMode: p.wbsMode ?? "hybrid",
       id: projId,
-      pmName: currentUser ? `${currentUser.firstName} ${currentUser.lastName}` : "Siddharth Deore",
+      pmName: currentUser ? `${currentUser.firstName} ${currentUser.lastName}` : "Admin",
       modules: ["Design", "Execution", "Daily Log", "Quality", "Safety"],
       slaConfig: {
         assignmentHours: 4,
@@ -667,54 +709,69 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       },
     };
     const templateNodes = buildTemplateWbsNodes(proj.id, proj.scheduleType, newUuid);
+    const sb = getSupabaseClient();
+    if (sb) {
+      const { error } = await sb.from("projects").insert({
+        id: proj.id,
+        tenant_id: tenantId,
+        code: proj.code,
+        name: proj.name,
+        client_name: proj.clientName,
+        location: proj.location,
+        currency: proj.currency,
+        schedule_type: proj.scheduleType,
+        wbs_mode: proj.wbsMode,
+        start_date: proj.startDate,
+        end_date: proj.endDate,
+        pm_name: proj.pmName,
+        modules: proj.modules,
+        sla_config: proj.slaConfig,
+      });
+      if (error) {
+        return { ok: false, error: error.message };
+      }
+      if (templateNodes.length > 0) {
+        const wbsRes = await upsertWbsNodesToSupabase(templateNodes);
+        if (!wbsRes.ok) {
+          return { ok: false, error: wbsRes.error };
+        }
+      }
+    }
     setState((s) => ({
       ...s,
       projects: [proj, ...s.projects],
       wbsNodes: [...s.wbsNodes, ...templateNodes],
     }));
-    const sb = getSupabaseClient();
-    if (sb) {
-      void sb
-        .from("projects")
-        .insert({
-          id: proj.id,
-          code: proj.code,
-          name: proj.name,
-          client_name: proj.clientName,
-          location: proj.location,
-          currency: proj.currency,
-          schedule_type: proj.scheduleType,
-          wbs_mode: proj.wbsMode,
-          start_date: proj.startDate,
-          end_date: proj.endDate,
-          pm_name: proj.pmName,
-          modules: proj.modules,
-          sla_config: proj.slaConfig,
-        })
-        .then(({ error }) => {
-          if (!error && templateNodes.length > 0) {
-            void upsertWbsNodesToSupabase(templateNodes);
-          }
-        });
-    }
-    return proj;
+    return { ok: true, project: proj };
   };
 
-  const deleteProject = (projectId: string) => {
+  const deleteProject: AppContextValue["deleteProject"] = async (projectId) => {
+    if (currentUser?.role !== "admin") {
+      return { ok: false, error: "Only Admin can delete projects." };
+    }
+    const sb = getSupabaseClient();
+    if (sb) {
+      const { error } = await sb.from("projects").delete().eq("id", projectId);
+      if (error) return { ok: false, error: error.message };
+    }
     setState((s) => ({
       ...s,
       projects: s.projects.filter((p) => p.id !== projectId),
     }));
-    const sb = getSupabaseClient();
-    if (sb) void sb.from("projects").delete().eq("id", projectId);
+    return { ok: true };
   };
 
   const addPerson: AppContextValue["addPerson"] = async (p, initialPassword) => {
-    const person: CompanyPerson = { ...p, id: newUuid() };
+    if (currentUser?.role !== "admin") {
+      return { ok: false, message: "Only Admin can add company people." };
+    }
+    const tenantId = currentUser.tenantId ?? state.tenant?.id;
+    const person: CompanyPerson = { ...p, tenantId, id: newUuid() };
     const sb = getSupabaseClient();
     if (sb) {
       const { error: dbErr } = await sb.from("company_people").insert({
         id: person.id,
+        tenant_id: tenantId,
         org_id: person.orgId,
         employee_id: person.employeeId,
         first_name: person.firstName,
@@ -735,15 +792,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       setState((s) => ({ ...s, people: [...s.people, person] }));
 
-      // Create auth user immediately (if initialPassword given) or send email invite
       try {
+        const sessionRes = await sb.auth.getSession();
+        const accessToken = sessionRes.data.session?.access_token;
         const redirectTo =
           typeof window !== "undefined"
             ? `${window.location.origin}/auth/set-password`
             : undefined;
         const resp = await fetch("/api/admin/invite-user", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+          },
           body: JSON.stringify({
             email: person.email.trim().toLowerCase(),
             firstName: person.firstName,
@@ -772,21 +833,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return { ok: true, message: "Person added to directory." };
   };
 
-  const updatePerson: AppContextValue["updatePerson"] = async (personId, patch) => {
+  const updatePerson: AppContextValue["updatePerson"] = async (
+    personId,
+    patch,
+    newPassword
+  ) => {
     if (currentUser?.role !== "admin") {
       return { ok: false, error: "Only Admin can edit company people." };
     }
     const cleanEmail = patch.email ? patch.email.trim().toLowerCase() : undefined;
-    setState((s) => ({
-      ...s,
-      people: s.people.map((p) =>
-        p.id === personId
-          ? { ...p, ...patch, email: cleanEmail ?? p.email }
-          : p
-      ),
-    }));
+    const cleanPassword = newPassword?.trim() ? newPassword.trim() : undefined;
     const sb = getSupabaseClient();
     if (sb) {
+      if (cleanEmail || cleanPassword) {
+        const sessionRes = await sb.auth.getSession();
+        const accessToken = sessionRes.data.session?.access_token;
+        const apiRes = await fetch("/api/admin/users", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+          },
+          body: JSON.stringify({
+            personId,
+            ...(cleanEmail ? { email: cleanEmail } : {}),
+            ...(cleanPassword ? { newPassword: cleanPassword } : {}),
+          }),
+        });
+        if (!apiRes.ok) {
+          const apiBody = (await apiRes.json().catch(() => ({}))) as { error?: string };
+          if (cleanPassword) {
+            return {
+              ok: false,
+              error: apiBody.error ?? "Failed to update user password.",
+            };
+          }
+        }
+      }
       const dbPatch: Record<string, unknown> = {};
       if (patch.orgId !== undefined) dbPatch.org_id = patch.orgId;
       if (patch.employeeId !== undefined) dbPatch.employee_id = patch.employeeId;
@@ -806,64 +889,125 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: error.message };
       }
     }
+    setState((s) => ({
+      ...s,
+      people: s.people.map((p) =>
+        p.id === personId
+          ? { ...p, ...patch, email: cleanEmail ?? p.email }
+          : p
+      ),
+    }));
     return { ok: true };
   };
 
   const updateCompanyDetails: AppContextValue["updateCompanyDetails"] = async (
     patch
   ) => {
-    const targetOrg = state.orgs[0] ?? currentOrg;
-    if (!targetOrg) {
-      return { ok: false, error: "No organization record found." };
+    if (currentUser?.role !== "admin") {
+      return { ok: false, error: "Only Admin can update company details." };
     }
-    setState((s) => ({
-      ...s,
-      orgs: s.orgs.map((o) =>
-        o.id === targetOrg.id
-          ? {
-              ...o,
-              name: patch.name.trim() || o.name,
-              address: patch.address?.trim() ?? o.address,
-              contact: patch.contact?.trim() ?? o.contact,
-              logoUrl: patch.logoUrl !== undefined ? patch.logoUrl : o.logoUrl,
-            }
-          : o
-      ),
-    }));
     const sb = getSupabaseClient();
-    if (sb) {
+    const targetTenantId = state.tenant?.id ?? currentUser.tenantId;
+    let logoPath = state.tenant?.logoPath;
+    let displayLogoUrl = patch.logoUrl;
+
+    if (sb && targetTenantId) {
+      if (patch.logoUrl === undefined) {
+        logoPath = undefined;
+      } else if (patch.logoUrl.startsWith("data:")) {
+        try {
+          const uploaded = await uploadAttachmentToStorage(
+            `${targetTenantId}/company`,
+            {
+              id: "company-logo",
+              name: "company-logo.png",
+              type: "image/png",
+              dataUrl: patch.logoUrl,
+              uploadedAt: new Date().toISOString(),
+              uploadedBy: `${currentUser.firstName} ${currentUser.lastName}`,
+            }
+          );
+          logoPath = uploaded.storagePath;
+          displayLogoUrl = uploaded.dataUrl;
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : "Logo upload failed.",
+          };
+        }
+      }
+
       const { error } = await sb
-        .from("organizations")
+        .from("tenants")
         .update({
-          name: patch.name.trim() || targetOrg.name,
+          name: patch.name.trim() || state.tenant?.name || "Company",
           address: patch.address?.trim() ?? null,
           contact: patch.contact?.trim() ?? null,
-          logo_url: patch.logoUrl ?? null,
+          logo_path: logoPath ?? null,
+          logo_url: logoPath ? null : (patch.logoUrl ?? null),
         })
-        .eq("id", targetOrg.id);
+        .eq("id", targetTenantId);
       if (error) {
         return { ok: false, error: error.message };
       }
     }
+
+    setState((s) => ({
+      ...s,
+      tenant: s.tenant
+        ? {
+            ...s.tenant,
+            name: patch.name.trim() || s.tenant.name,
+            address: patch.address?.trim() ?? s.tenant.address,
+            contact: patch.contact?.trim() ?? s.tenant.contact,
+            logoUrl: displayLogoUrl,
+            logoPath,
+          }
+        : {
+            id: targetTenantId ?? "demo-tenant",
+            name: patch.name.trim() || "Company",
+            address: patch.address?.trim(),
+            contact: patch.contact?.trim(),
+            logoUrl: displayLogoUrl,
+            logoPath,
+          },
+    }));
     return { ok: true };
   };
 
-  const togglePersonStatus: AppContextValue["togglePersonStatus"] = (personId) => {
-    if (currentUser?.role !== "admin") return;
+  const togglePersonStatus: AppContextValue["togglePersonStatus"] = async (personId) => {
+    if (currentUser?.role !== "admin") {
+      return { ok: false, error: "Only Admin can change user status." };
+    }
     const target = state.people.find((p) => p.id === personId);
     const nextStatus = target?.status === "Active" ? "In-Active" : "Active";
+    const sb = getSupabaseClient();
+    if (sb) {
+      const { error } = await sb
+        .from("company_people")
+        .update({ status: nextStatus })
+        .eq("id", personId);
+      if (error) return { ok: false, error: error.message };
+      if (nextStatus === "In-Active") {
+        const sessionRes = await sb.auth.getSession();
+        const accessToken = sessionRes.data.session?.access_token;
+        await fetch("/api/admin/users", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+          },
+          body: JSON.stringify({ personId, status: nextStatus }),
+        });
+      }
+    }
     setState((s) => ({
       ...s,
       people: s.people.map((p) =>
-        p.id === personId
-          ? { ...p, status: nextStatus }
-          : p
+        p.id === personId ? { ...p, status: nextStatus } : p
       ),
     }));
-    const sb = getSupabaseClient();
-    if (sb) {
-      void sb.from("company_people").update({ status: nextStatus }).eq("id", personId);
-    }
+    return { ok: true };
   };
 
   const toggleProjectMember: AppContextValue["toggleProjectMember"] = async (
@@ -1183,18 +1327,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return added;
   };
 
-  const hasProjectAccess: AppContextValue["hasProjectAccess"] = (
-    projectId,
-    module,
-    action = "view"
-  ) => {
-    if (!currentUser) return false;
-    if (currentUser.role === "admin") return true;
-    const member = state.projectMembers.find(
-      (m) => m.projectId === projectId && m.personId === currentUser.id && m.active
-    );
-    if (!member) return false;
-
+  const checkMemberGroupsForNode = (
+    projectId: string,
+    member: ProjectMember,
+    nodeKey: PermissionNodeKey,
+    action: GroupPermissionAction
+  ): boolean => {
     const groupIds =
       member.groupIds && member.groupIds.length > 0
         ? member.groupIds
@@ -1208,39 +1346,135 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       );
       if (memberGroups.length > 0) {
         return memberGroups.some((grp) => {
-          // Check granular matrix first if configured
           const m = grp.matrix as ProjectGroupMatrix | undefined;
           if (m && Object.keys(m).length > 0) {
-            const keysForModule: (keyof ProjectGroupMatrix)[] =
-              module === "projectSetup"
-                ? ["projectSetup.wbs", "projectSetup.people", "projectSetup.qualitySla"]
-                : module === "rfi"
-                  ? ["quality.rfi"]
-                  : module === "cube"
-                    ? ["quality.cube"]
-                    : ["quality.qcQueue"];
-            return keysForModule.some((k) => {
-              const p = m[k];
-              if (!p) return false;
-              return Boolean(p.admin || p[action]);
-            });
+            const p = m[nodeKey];
+            if (!p) return false;
+            return Boolean(p.admin || p[action]);
           }
-          if (!grp.modules[module]) return false;
+          const legacyMod: ProjectModuleKey = nodeKey.startsWith("projectSetup")
+            ? "projectSetup"
+            : nodeKey === "quality.rfi"
+              ? "rfi"
+              : nodeKey === "quality.cube"
+                ? "cube"
+                : "qcQueue";
+          if (!grp.modules[legacyMod]) return false;
           if (grp.permissions.admin) return true;
           return Boolean(grp.permissions[action]);
         });
       }
     }
 
-    // Legacy role fallback when no group is assigned yet
     if (member.role === "pm_qc" || member.role === "qc_lead") return true;
     if (member.role === "qc_inspector") {
-      return module !== "projectSetup" && action !== "delete" && action !== "admin";
+      return !nodeKey.startsWith("projectSetup") && action !== "delete" && action !== "admin";
     }
     if (member.role === "contractor_engineer" || member.role === "pm_contractor") {
-      return (module === "rfi" || module === "cube") && action !== "delete" && action !== "admin";
+      return (
+        (nodeKey === "quality.rfi" ||
+          nodeKey === "quality.cube" ||
+          nodeKey === "dashboard.analytics") &&
+        action !== "delete" &&
+        action !== "admin"
+      );
     }
-    return (module === "rfi" || module === "cube") && action === "view";
+    return (
+      (nodeKey === "quality.rfi" ||
+        nodeKey === "quality.cube" ||
+        nodeKey === "dashboard.analytics") &&
+      action === "view"
+    );
+  };
+
+  const hasProjectNodeAccess: AppContextValue["hasProjectNodeAccess"] = (
+    projectId,
+    nodeKey,
+    action = "view"
+  ) => {
+    if (!currentUser || currentUser.status !== "Active") return false;
+    if (currentUser.role === "admin") return true;
+
+    const directMember = state.projectMembers.find(
+      (m) => m.projectId === projectId && m.personId === currentUser.id && m.active
+    );
+    if (directMember && checkMemberGroupsForNode(projectId, directMember, nodeKey, action)) {
+      return true;
+    }
+
+    // Check active QC delegation
+    const delegator = getActiveDelegator(
+      projectId,
+      currentUser.id,
+      state.delegations,
+      state.people
+    );
+    if (delegator) {
+      const delegatorMember = state.projectMembers.find(
+        (m) => m.projectId === projectId && m.personId === delegator.id && m.active
+      );
+      if (
+        delegatorMember &&
+        checkMemberGroupsForNode(projectId, delegatorMember, nodeKey, action)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const hasProjectAccess: AppContextValue["hasProjectAccess"] = (
+    projectId,
+    module,
+    action = "view"
+  ) => {
+    if (module === "projectSetup") {
+      return (
+        hasProjectNodeAccess(projectId, "projectSetup.wbs", action) ||
+        hasProjectNodeAccess(projectId, "projectSetup.people", action) ||
+        hasProjectNodeAccess(projectId, "projectSetup.qualitySla", action)
+      );
+    }
+    const key: PermissionNodeKey =
+      module === "rfi"
+        ? "quality.rfi"
+        : module === "cube"
+          ? "quality.cube"
+          : "quality.qcQueue";
+    return hasProjectNodeAccess(projectId, key, action);
+  };
+
+  const isProjectContractorMember: AppContextValue["isProjectContractorMember"] = (
+    projectId
+  ) => {
+    if (!currentUser) return false;
+    if (currentUser.role === "admin") return false;
+    if (
+      currentUser.role === "contractor_engineer" ||
+      currentUser.role === "pm_contractor"
+    ) {
+      return true;
+    }
+    const member = state.projectMembers.find(
+      (m) => m.projectId === projectId && m.personId === currentUser.id && m.active
+    );
+    if (!member) return false;
+    const gIds =
+      member.groupIds && member.groupIds.length > 0
+        ? member.groupIds
+        : member.groupId
+          ? [member.groupId]
+          : [];
+    const groups = state.projectGroups.filter((g) => gIds.includes(g.id));
+    if (groups.length === 0) return false;
+    // Isolated as contractor if assigned strictly to contractor group(s) and no QC/queue group
+    const hasContractorGrp = groups.some((g) => /contractor/i.test(g.name));
+    const hasQcGrp = groups.some(
+      (g) =>
+        /qc|pm|admin|management|viewer/i.test(g.name) ||
+        Boolean(g.matrix?.["quality.qcQueue"]?.view || g.modules?.qcQueue)
+    );
+    return hasContractorGrp && !hasQcGrp;
   };
 
   const addWbsNode: AppContextValue["addWbsNode"] = (node) => {
@@ -1413,6 +1647,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (sb) {
       const { error } = await sb.from("invite_codes").insert({
         id: inv.id,
+        tenant_id: currentUser?.tenantId ?? state.tenant?.id,
         code: inv.code,
         project_id: inv.projectId,
         org_id: inv.orgId,
@@ -1448,7 +1683,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const createOrUpdateDraftRfi: AppContextValue["createOrUpdateDraftRfi"] = ({
+  const createOrUpdateDraftRfi: AppContextValue["createOrUpdateDraftRfi"] = async ({
     projectId,
     rfiId,
     revision,
@@ -1462,6 +1697,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const existing = rfiId ? state.rfis.find((r) => r.id === rfiId) : undefined;
     const revNo = existing ? existing.currentRevision : 1;
+
+    if (!existing && !hasProjectNodeAccess(projectId, "quality.rfi", "create")) {
+      return { ok: false, errors: ["You do not have permission to create RFIs."] };
+    }
+    if (existing && !hasProjectNodeAccess(projectId, "quality.rfi", "edit")) {
+      return { ok: false, errors: ["You do not have permission to edit RFIs."] };
+    }
 
     const candidateRev: RfiRevision = {
       ...revision,
@@ -1486,10 +1728,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const nowIso = new Date().toISOString();
     const targetId = existing ? existing.id : newUuid();
-    const rfiNumber = existing
-      ? existing.rfiNumber
-      : `RFI-${String(417 + state.rfis.length).padStart(4, "0")}`;
+    const isCloud = isSupabaseConfigured();
+    const localNumber = `RFI-${String(417 + state.rfis.length).padStart(4, "0")}`;
+    let finalRfiNumber = existing ? existing.rfiNumber : isCloud ? "AUTO" : localNumber;
 
+    let finalAttachments = candidateRev.attachments;
+    if (isCloud) {
+      try {
+        const tenantPrefix = currentUser.tenantId ?? state.tenant?.id ?? "default";
+        finalAttachments = await Promise.all(
+          candidateRev.attachments.map((att) =>
+            uploadAttachmentToStorage(`${tenantPrefix}/${projectId}/rfis/${targetId}`, att)
+          )
+        );
+      } catch (err) {
+        return {
+          ok: false,
+          errors: [err instanceof Error ? err.message : "Failed to upload attachment."],
+        };
+      }
+    }
+
+    const syncedRev: RfiRevision = { ...candidateRev, attachments: finalAttachments };
     const evt = createAuditEvent({
       rfiId: targetId,
       revisionNo: revNo,
@@ -1498,147 +1758,154 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       actorRole: currentUser.role,
       actorCompany: currentOrg.name,
       details: submitNow
-        ? `R${revNo} submitted to ${candidateRev.discipline} queue`
+        ? `R${revNo} submitted to ${syncedRev.discipline} queue`
         : `R${revNo} draft saved`,
     });
 
-    let savedRfi: RfiRecord;
-    if (existing) {
-      savedRfi = {
-        ...existing,
-        status: candidateRev.status,
-        updatedAt: nowIso,
-        revisions: existing.revisions.map((r) =>
-          r.revisionNo === revNo ? candidateRev : r
-        ),
-        auditLog: [...existing.auditLog, evt],
-      };
-      setState((s) => ({
-        ...s,
-        rfis: s.rfis.map((r) => (r.id === existing.id ? savedRfi : r)),
-      }));
-    } else {
-      savedRfi = {
-        id: targetId,
-        projectId,
-        rfiNumber,
-        contractorOrgId: currentOrg.id,
-        contractorOrgName: currentOrg.name,
-        createdByPersonId: currentUser.id,
-        createdByName: `${currentUser.firstName} ${currentUser.lastName}`,
-        currentRevision: 1,
-        status: candidateRev.status,
-        revisions: [candidateRev],
-        auditLog: [evt],
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
-      setState((s) => ({ ...s, rfis: [savedRfi, ...s.rfis] }));
+    const baseRfi: RfiRecord = existing
+      ? {
+          ...existing,
+          status: syncedRev.status,
+          updatedAt: nowIso,
+          revisions: existing.revisions.map((r) =>
+            r.revisionNo === revNo ? syncedRev : r
+          ),
+          auditLog: [...existing.auditLog, evt],
+        }
+      : {
+          id: targetId,
+          projectId,
+          rfiNumber: finalRfiNumber,
+          contractorOrgId: currentOrg.id,
+          contractorOrgName: currentOrg.name,
+          createdByPersonId: currentUser.id,
+          createdByName: `${currentUser.firstName} ${currentUser.lastName}`,
+          currentRevision: 1,
+          status: syncedRev.status,
+          revisions: [syncedRev],
+          auditLog: [evt],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+
+    if (isCloud) {
+      const syncRes = await syncRfiRecordToSupabase(baseRfi);
+      if (!syncRes.ok) {
+        return { ok: false, errors: [syncRes.error ?? "Failed to save RFI to database."] };
+      }
+      if (syncRes.rfiNumber) finalRfiNumber = syncRes.rfiNumber;
+      const auditRes = await insertAuditEventToSupabase(evt);
+      if (!auditRes.ok) {
+        console.error("Audit log insert warning:", auditRes.error);
+      }
     }
 
-    if (isSupabaseConfigured()) {
-      void (async () => {
-        const uploaded = await Promise.all(
-          candidateRev.attachments.map((att) => uploadAttachmentToStorage(targetId, att))
-        );
-        const syncedRfi: RfiRecord = {
-          ...savedRfi,
-          revisions: savedRfi.revisions.map((r) =>
-            r.revisionNo === revNo ? { ...r, attachments: uploaded } : r
-          ),
-        };
-        await syncRfiRecordToSupabase(syncedRfi);
-        await insertAuditEventToSupabase(evt);
-      })();
-    }
+    const savedRfi: RfiRecord = { ...baseRfi, rfiNumber: finalRfiNumber };
+    setState((s) => ({
+      ...s,
+      rfis: existing
+        ? s.rfis.map((r) => (r.id === existing.id ? savedRfi : r))
+        : [savedRfi, ...s.rfis],
+    }));
 
     return { ok: true, rfi: savedRfi };
   };
 
-  const assignRfi: AppContextValue["assignRfi"] = (rfiId, inspectorId, reason) => {
-    if (!currentUser || !currentOrg) return;
+  const assignRfi: AppContextValue["assignRfi"] = async (rfiId, inspectorId, reason) => {
+    if (!currentUser || !currentOrg) return { ok: false, error: "Not signed in." };
+    const rfi = state.rfis.find((r) => r.id === rfiId);
+    if (!rfi) return { ok: false, error: "RFI not found." };
+    if (!hasProjectNodeAccess(rfi.projectId, "quality.qcQueue", "edit")) {
+      return { ok: false, error: "Permission denied for QC assignment." };
+    }
     const inspector = state.people.find((p) => p.id === inspectorId);
-    if (!inspector) return;
+    if (!inspector) return { ok: false, error: "Inspector not found." };
     const inspectorName = `${inspector.firstName} ${inspector.lastName}`;
     const nowIso = new Date().toISOString();
-
+    const delegator = getActiveDelegator(
+      rfi.projectId,
+      currentUser.id,
+      state.delegations,
+      state.people
+    );
+    const isReassign = Boolean(rfi.assignedToPersonId);
+    const evt = createAuditEvent({
+      rfiId,
+      revisionNo: rfi.currentRevision,
+      eventType: isReassign ? "Reassigned" : "Assigned",
+      actor: currentUser,
+      actorRole: currentUser.role,
+      actorCompany: currentOrg.name,
+      onBehalfOfName: delegator ? `${delegator.firstName} ${delegator.lastName}` : undefined,
+      reason,
+      details: `${isReassign ? "Reassigned" : "Assigned"} to ${inspectorName}`,
+    });
+    const updated: RfiRecord = {
+      ...rfi,
+      status: "Assigned",
+      assignedToPersonId: inspector.id,
+      assignedToName: inspectorName,
+      updatedAt: nowIso,
+      revisions: rfi.revisions.map((rev) =>
+        rev.revisionNo === rfi.currentRevision
+          ? {
+              ...rev,
+              status: "Assigned",
+              assignedAt: rev.assignedAt ?? nowIso,
+            }
+          : rev
+      ),
+      auditLog: [...rfi.auditLog, evt],
+    };
+    if (isSupabaseConfigured()) {
+      const syncRes = await syncRfiRecordToSupabase(updated);
+      if (!syncRes.ok) return { ok: false, error: syncRes.error };
+      await insertAuditEventToSupabase(evt);
+    }
     setState((s) => ({
       ...s,
-      rfis: s.rfis.map((rfi) => {
-        if (rfi.id !== rfiId) return rfi;
-        const isReassign = Boolean(rfi.assignedToPersonId);
-        const evt = createAuditEvent({
-          rfiId,
-          revisionNo: rfi.currentRevision,
-          eventType: isReassign ? "Reassigned" : "Assigned",
-          actor: currentUser,
-          actorRole: currentUser.role,
-          actorCompany: currentOrg.name,
-          reason,
-          details: `${isReassign ? "Reassigned" : "Assigned"} to ${inspectorName}`,
-        });
-        const updated: RfiRecord = {
-          ...rfi,
-          status: "Assigned",
-          assignedToPersonId: inspector.id,
-          assignedToName: inspectorName,
-          updatedAt: nowIso,
-          revisions: rfi.revisions.map((rev) =>
-            rev.revisionNo === rfi.currentRevision
-              ? {
-                  ...rev,
-                  status: "Assigned",
-                  assignedAt: rev.assignedAt ?? nowIso,
-                }
-              : rev
-          ),
-          auditLog: [...rfi.auditLog, evt],
-        };
-        if (isSupabaseConfigured()) {
-          void syncRfiRecordToSupabase(updated);
-          void insertAuditEventToSupabase(evt);
-        }
-        return updated;
-      }),
+      rfis: s.rfis.map((item) => (item.id === rfiId ? updated : item)),
     }));
+    return { ok: true };
   };
 
-  const startReview: AppContextValue["startReview"] = (rfiId) => {
-    if (!currentUser || !currentOrg) return;
+  const startReview: AppContextValue["startReview"] = async (rfiId) => {
+    if (!currentUser || !currentOrg) return { ok: false, error: "Not signed in." };
+    const rfi = state.rfis.find((r) => r.id === rfiId);
+    if (!rfi || rfi.status !== "Assigned") return { ok: true };
     const nowIso = new Date().toISOString();
+    const evt = createAuditEvent({
+      rfiId,
+      revisionNo: rfi.currentRevision,
+      eventType: "Review started",
+      actor: currentUser,
+      actorRole: currentUser.role,
+      actorCompany: currentOrg.name,
+    });
+    const updated: RfiRecord = {
+      ...rfi,
+      status: "In Review",
+      updatedAt: nowIso,
+      revisions: rfi.revisions.map((rev) =>
+        rev.revisionNo === rfi.currentRevision
+          ? { ...rev, status: "In Review", reviewStartedAt: nowIso }
+          : rev
+      ),
+      auditLog: [...rfi.auditLog, evt],
+    };
+    if (isSupabaseConfigured()) {
+      const syncRes = await syncRfiRecordToSupabase(updated);
+      if (!syncRes.ok) return { ok: false, error: syncRes.error };
+      await insertAuditEventToSupabase(evt);
+    }
     setState((s) => ({
       ...s,
-      rfis: s.rfis.map((rfi) => {
-        if (rfi.id !== rfiId || rfi.status !== "Assigned") return rfi;
-        const evt = createAuditEvent({
-          rfiId,
-          revisionNo: rfi.currentRevision,
-          eventType: "Review started",
-          actor: currentUser,
-          actorRole: currentUser.role,
-          actorCompany: currentOrg.name,
-        });
-        const updated: RfiRecord = {
-          ...rfi,
-          status: "In Review",
-          updatedAt: nowIso,
-          revisions: rfi.revisions.map((rev) =>
-            rev.revisionNo === rfi.currentRevision
-              ? { ...rev, status: "In Review", reviewStartedAt: nowIso }
-              : rev
-          ),
-          auditLog: [...rfi.auditLog, evt],
-        };
-        if (isSupabaseConfigured()) {
-          void syncRfiRecordToSupabase(updated);
-          void insertAuditEventToSupabase(evt);
-        }
-        return updated;
-      }),
+      rfis: s.rfis.map((item) => (item.id === rfiId ? updated : item)),
     }));
+    return { ok: true };
   };
 
-  const recordDecision: AppContextValue["recordDecision"] = (
+  const recordDecision: AppContextValue["recordDecision"] = async (
     rfiId,
     decision,
     officialRemarks,
@@ -1648,98 +1915,109 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (decision !== "Approved" && !officialRemarks.trim()) {
       return { ok: false, error: `Official remarks are required for "${decision}".` };
     }
+    const rfi = state.rfis.find((r) => r.id === rfiId);
+    if (!rfi) return { ok: false, error: "RFI not found." };
+    const curRev = rfi.revisions.find((r) => r.revisionNo === rfi.currentRevision);
+    if (!curRev) return { ok: false, error: "Active revision not found." };
+
+    let uploadedQc = qcAttachments;
+    if (isSupabaseConfigured() && qcAttachments.length > 0) {
+      try {
+        const tenantPrefix = currentUser.tenantId ?? state.tenant?.id ?? "default";
+        uploadedQc = await Promise.all(
+          qcAttachments.map((att) =>
+            uploadAttachmentToStorage(`${tenantPrefix}/${rfi.projectId}/rfis/${rfi.id}`, att)
+          )
+        );
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Failed to upload QC photos.",
+        };
+      }
+    }
+
     const nowIso = new Date().toISOString();
     const actorName = `${currentUser.firstName} ${currentUser.lastName}`;
+    const delegator = getActiveDelegator(
+      rfi.projectId,
+      currentUser.id,
+      state.delegations,
+      state.people
+    );
+    const evt = createAuditEvent({
+      rfiId,
+      revisionNo: rfi.currentRevision,
+      eventType: "Decision",
+      actor: currentUser,
+      actorRole: currentUser.role,
+      actorCompany: currentOrg.name,
+      onBehalfOfName: delegator ? `${delegator.firstName} ${delegator.lastName}` : undefined,
+      reason: decision,
+      details: officialRemarks.trim() || "Work accepted",
+    });
+
+    const updatedCurRev: RfiRevision = {
+      ...curRev,
+      status: decision,
+      decision,
+      decidedAt: nowIso,
+      decidedBy: actorName,
+      officialRemarks: officialRemarks.trim(),
+      qcAttachments: uploadedQc,
+      isLocked: true,
+    };
+
+    const revisions = rfi.revisions.map((r) =>
+      r.revisionNo === rfi.currentRevision ? updatedCurRev : r
+    );
+
+    let nextStatus: RfiStatus = decision;
+    let nextRevNo = rfi.currentRevision;
+
+    if (decision === "Returned") {
+      nextRevNo = rfi.currentRevision + 1;
+      nextStatus = "Draft";
+      revisions.push({
+        ...curRev,
+        revisionNo: nextRevNo,
+        status: "Draft",
+        submittedAt: undefined,
+        assignedAt: undefined,
+        reviewStartedAt: undefined,
+        decidedAt: undefined,
+        decidedBy: undefined,
+        decision: undefined,
+        officialRemarks: undefined,
+        resubmissionResponse: "",
+        summaryOfChanges: "",
+        isLocked: false,
+      });
+    }
+
+    const updated: RfiRecord = {
+      ...rfi,
+      status: nextStatus,
+      currentRevision: nextRevNo,
+      updatedAt: nowIso,
+      revisions,
+      auditLog: [...rfi.auditLog, evt],
+    };
+
+    if (isSupabaseConfigured()) {
+      const syncRes = await syncRfiRecordToSupabase(updated);
+      if (!syncRes.ok) return { ok: false, error: syncRes.error };
+      await insertAuditEventToSupabase(evt);
+    }
 
     setState((s) => ({
       ...s,
-      rfis: s.rfis.map((rfi) => {
-        if (rfi.id !== rfiId) return rfi;
-        const curRev = rfi.revisions.find((r) => r.revisionNo === rfi.currentRevision);
-        if (!curRev) return rfi;
-
-        const evt = createAuditEvent({
-          rfiId,
-          revisionNo: rfi.currentRevision,
-          eventType: "Decision",
-          actor: currentUser,
-          actorRole: currentUser.role,
-          actorCompany: currentOrg.name,
-          reason: decision,
-          details: officialRemarks.trim() || "Work accepted",
-        });
-
-        const updatedCurRev: RfiRevision = {
-          ...curRev,
-          status: decision,
-          decision,
-          decidedAt: nowIso,
-          decidedBy: actorName,
-          officialRemarks: officialRemarks.trim(),
-          qcAttachments,
-          isLocked: true,
-        };
-
-        const revisions = rfi.revisions.map((r) =>
-          r.revisionNo === rfi.currentRevision ? updatedCurRev : r
-        );
-
-        let nextStatus: RfiStatus = decision;
-        let nextRevNo = rfi.currentRevision;
-
-        // Only Returned opens R(n+1) Draft for resubmission; Rejected is final (must start a new RFI)
-        if (decision === "Returned") {
-          nextRevNo = rfi.currentRevision + 1;
-          nextStatus = "Draft";
-          revisions.push({
-            ...curRev,
-            revisionNo: nextRevNo,
-            status: "Draft",
-            submittedAt: undefined,
-            assignedAt: undefined,
-            reviewStartedAt: undefined,
-            decidedAt: undefined,
-            decidedBy: undefined,
-            decision: undefined,
-            officialRemarks: undefined,
-            resubmissionResponse: "",
-            summaryOfChanges: "",
-            isLocked: false,
-          });
-        }
-
-        const updated: RfiRecord = {
-          ...rfi,
-          status: nextStatus,
-          currentRevision: nextRevNo,
-          updatedAt: nowIso,
-          revisions,
-          auditLog: [...rfi.auditLog, evt],
-        };
-        if (isSupabaseConfigured()) {
-          void (async () => {
-            const uploadedQc = await Promise.all(
-              qcAttachments.map((att) => uploadAttachmentToStorage(rfi.id, att))
-            );
-            const finalRfi: RfiRecord = {
-              ...updated,
-              revisions: updated.revisions.map((rev) =>
-                rev.revisionNo === rfi.currentRevision
-                  ? { ...rev, qcAttachments: uploadedQc }
-                  : rev
-              ),
-            };
-            await syncRfiRecordToSupabase(finalRfi);
-            await insertAuditEventToSupabase(evt);
-          })();
-        }
-        return updated;
-      }),
+      rfis: s.rfis.map((item) => (item.id === rfiId ? updated : item)),
     }));
     return { ok: true };
   };
 
-  const addRfiComment: AppContextValue["addRfiComment"] = (rfiId, text) => {
+  const addRfiComment: AppContextValue["addRfiComment"] = async (rfiId, text) => {
     if (!currentUser || !currentOrg) return { ok: false, error: "Not signed in." };
     const cleanText = text.trim();
     if (!cleanText) return { ok: false, error: "Comment cannot be empty." };
@@ -1764,25 +2042,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       actorCompany: currentOrg.name,
       reason: cleanText,
     });
+    const updated: RfiRecord = {
+      ...target,
+      updatedAt: nowIso,
+      comments: [...(target.comments ?? []), comment],
+      auditLog: [...target.auditLog, evt],
+    };
+
+    if (isSupabaseConfigured()) {
+      const syncRes = await syncRfiRecordToSupabase(updated);
+      if (!syncRes.ok) return { ok: false, error: syncRes.error };
+      await insertAuditEventToSupabase(evt);
+    }
 
     setState((s) => ({
       ...s,
-      rfis: s.rfis.map((rfi) => {
-        if (rfi.id !== rfiId) return rfi;
-        const updated: RfiRecord = {
-          ...rfi,
-          updatedAt: nowIso,
-          comments: [...(rfi.comments ?? []), comment],
-          auditLog: [...rfi.auditLog, evt],
-        };
-        if (isSupabaseConfigured()) {
-          void (async () => {
-            await syncRfiRecordToSupabase(updated);
-            await insertAuditEventToSupabase(evt);
-          })();
-        }
-        return updated;
-      }),
+      rfis: s.rfis.map((rfi) => (rfi.id === rfiId ? updated : rfi)),
     }));
     return { ok: true };
   };
@@ -1809,116 +2084,118 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return { ok: true };
   };
 
-  const withdrawRfi: AppContextValue["withdrawRfi"] = (rfiId, reason) => {
+  const withdrawRfi: AppContextValue["withdrawRfi"] = async (rfiId, reason) => {
     if (!currentUser || !currentOrg) return { ok: false, error: "Not signed in." };
     if (!reason.trim()) return { ok: false, error: "Withdrawal reason is required." };
+    const rfi = state.rfis.find((r) => r.id === rfiId);
+    if (!rfi) return { ok: false, error: "RFI not found." };
+    if (rfi.status !== "Submitted" && rfi.status !== "Assigned") {
+      return { ok: false, error: "Only Submitted or Assigned RFIs can be withdrawn." };
+    }
     const nowIso = new Date().toISOString();
+    const evt = createAuditEvent({
+      rfiId,
+      revisionNo: rfi.currentRevision,
+      eventType: "Withdrawn",
+      actor: currentUser,
+      actorRole: currentUser.role,
+      actorCompany: currentOrg.name,
+      reason: reason.trim(),
+    });
+    const updated: RfiRecord = {
+      ...rfi,
+      status: "Withdrawn",
+      updatedAt: nowIso,
+      revisions: rfi.revisions.map((r) =>
+        r.revisionNo === rfi.currentRevision
+          ? { ...r, status: "Withdrawn", withdrawalReason: reason.trim() }
+          : r
+      ),
+      auditLog: [...rfi.auditLog, evt],
+    };
+    if (isSupabaseConfigured()) {
+      const syncRes = await syncRfiRecordToSupabase(updated);
+      if (!syncRes.ok) return { ok: false, error: syncRes.error };
+      await insertAuditEventToSupabase(evt);
+    }
     setState((s) => ({
       ...s,
-      rfis: s.rfis.map((rfi) => {
-        if (rfi.id !== rfiId) return rfi;
-        if (rfi.status !== "Submitted" && rfi.status !== "Assigned") return rfi;
-        const evt = createAuditEvent({
-          rfiId,
-          revisionNo: rfi.currentRevision,
-          eventType: "Withdrawn",
-          actor: currentUser,
-          actorRole: currentUser.role,
-          actorCompany: currentOrg.name,
-          reason: reason.trim(),
-        });
-        const updated: RfiRecord = {
-          ...rfi,
-          status: "Withdrawn",
-          updatedAt: nowIso,
-          revisions: rfi.revisions.map((r) =>
-            r.revisionNo === rfi.currentRevision
-              ? { ...r, status: "Withdrawn", withdrawalReason: reason.trim() }
-              : r
-          ),
-          auditLog: [...rfi.auditLog, evt],
-        };
-        if (isSupabaseConfigured()) {
-          void syncRfiRecordToSupabase(updated);
-          void insertAuditEventToSupabase(evt);
-        }
-        return updated;
-      }),
+      rfis: s.rfis.map((item) => (item.id === rfiId ? updated : item)),
     }));
     return { ok: true };
   };
 
-  const revokeRfi: AppContextValue["revokeRfi"] = (rfiId, reason) => {
+  const revokeRfi: AppContextValue["revokeRfi"] = async (rfiId, reason) => {
     if (!currentUser || !currentOrg) return { ok: false, error: "Not signed in." };
-    if (currentUser.role !== "pm_qc") {
-      return { ok: false, error: "Only QC-side PM can revoke an approval." };
+    const rfi = state.rfis.find((r) => r.id === rfiId);
+    if (!rfi) return { ok: false, error: "RFI not found." };
+    const canRevoke =
+      currentUser.role === "admin" ||
+      currentUser.role === "pm_qc" ||
+      hasProjectNodeAccess(rfi.projectId, "quality.qcQueue", "admin");
+    if (!canRevoke) {
+      return { ok: false, error: "Only QC Head / Admin can revoke an approval." };
     }
     if (!reason.trim()) return { ok: false, error: "Revocation reason is required." };
+    const curRev = rfi.revisions.find((r) => r.revisionNo === rfi.currentRevision);
+    if (!curRev) return { ok: false, error: "Revision not found." };
     const nowIso = new Date().toISOString();
+    const evt = createAuditEvent({
+      rfiId,
+      revisionNo: rfi.currentRevision,
+      eventType: "Revoked",
+      actor: currentUser,
+      actorRole: currentUser.role,
+      actorCompany: currentOrg.name,
+      reason: reason.trim(),
+    });
+    const nextRevNo = rfi.currentRevision + 1;
+    const revisions = [
+      ...rfi.revisions.map((r) =>
+        r.revisionNo === rfi.currentRevision
+          ? { ...r, status: "Revoked" as const, revokeReason: reason.trim() }
+          : r
+      ),
+      {
+        ...curRev,
+        revisionNo: nextRevNo,
+        status: "Draft" as const,
+        submittedAt: undefined,
+        assignedAt: undefined,
+        reviewStartedAt: undefined,
+        decidedAt: undefined,
+        decidedBy: undefined,
+        decision: undefined,
+        officialRemarks: undefined,
+        resubmissionResponse: "",
+        isLocked: false,
+      },
+    ];
+    const updated: RfiRecord = {
+      ...rfi,
+      status: "Draft",
+      currentRevision: nextRevNo,
+      updatedAt: nowIso,
+      revisions,
+      auditLog: [...rfi.auditLog, evt],
+    };
+    if (isSupabaseConfigured()) {
+      const syncRes = await syncRfiRecordToSupabase(updated);
+      if (!syncRes.ok) return { ok: false, error: syncRes.error };
+      await insertAuditEventToSupabase(evt);
+    }
     setState((s) => ({
       ...s,
-      rfis: s.rfis.map((rfi) => {
-        if (rfi.id !== rfiId) return rfi;
-        const curRev = rfi.revisions.find((r) => r.revisionNo === rfi.currentRevision);
-        if (!curRev) return rfi;
-        const evt = createAuditEvent({
-          rfiId,
-          revisionNo: rfi.currentRevision,
-          eventType: "Revoked",
-          actor: currentUser,
-          actorRole: currentUser.role,
-          actorCompany: currentOrg.name,
-          reason: reason.trim(),
-        });
-        const nextRevNo = rfi.currentRevision + 1;
-        const revisions = [
-          ...rfi.revisions.map((r) =>
-            r.revisionNo === rfi.currentRevision
-              ? { ...r, status: "Revoked" as const, revokeReason: reason.trim() }
-              : r
-          ),
-          {
-            ...curRev,
-            revisionNo: nextRevNo,
-            status: "Draft" as const,
-            submittedAt: undefined,
-            assignedAt: undefined,
-            reviewStartedAt: undefined,
-            decidedAt: undefined,
-            decidedBy: undefined,
-            decision: undefined,
-            officialRemarks: undefined,
-            resubmissionResponse: "",
-            isLocked: false,
-          },
-        ];
-        const updated: RfiRecord = {
-          ...rfi,
-          status: "Draft",
-          currentRevision: nextRevNo,
-          updatedAt: nowIso,
-          revisions,
-          auditLog: [...rfi.auditLog, evt],
-        };
-        if (isSupabaseConfigured()) {
-          void syncRfiRecordToSupabase(updated);
-          void insertAuditEventToSupabase(evt);
-        }
-        return updated;
-      }),
+      rfis: s.rfis.map((item) => (item.id === rfiId ? updated : item)),
     }));
     return { ok: true };
   };
 
-  const addDelegation: AppContextValue["addDelegation"] = (d) => {
+  const addDelegation: AppContextValue["addDelegation"] = async (d) => {
     const del: Delegation = { ...d, id: newUuid() };
-    setState((s) => ({
-      ...s,
-      delegations: [...s.delegations, del],
-    }));
     const sb = getSupabaseClient();
     if (sb) {
-      void sb.from("delegations").insert({
+      const { error } = await sb.from("delegations").insert({
         id: del.id,
         project_id: del.projectId,
         from_person_id: del.fromPersonId,
@@ -1926,18 +2203,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         start_date: del.startDate,
         end_date: del.endDate,
       });
+      if (error) return { ok: false, error: error.message };
     }
+    setState((s) => ({
+      ...s,
+      delegations: [...s.delegations, del],
+    }));
+    return { ok: true };
   };
 
-  const updateProjectSla: AppContextValue["updateProjectSla"] = (projectId, slaConfig) => {
+  const updateProjectSla: AppContextValue["updateProjectSla"] = async (projectId, slaConfig) => {
+    if (
+      slaConfig.assignmentHours < 0 ||
+      slaConfig.reviewHours < 0 ||
+      slaConfig.nearBreachHours < 0 ||
+      slaConfig.noticePeriodHours < 0
+    ) {
+      return { ok: false, error: "SLA hours cannot be negative." };
+    }
+    const sb = getSupabaseClient();
+    if (sb) {
+      const { error } = await sb
+        .from("projects")
+        .update({ sla_config: slaConfig })
+        .eq("id", projectId);
+      if (error) return { ok: false, error: error.message };
+    }
     setState((s) => ({
       ...s,
       projects: s.projects.map((p) => (p.id === projectId ? { ...p, slaConfig } : p)),
     }));
-    const sb = getSupabaseClient();
-    if (sb) {
-      void sb.from("projects").update({ sla_config: slaConfig }).eq("id", projectId);
-    }
+    return { ok: true };
   };
 
   const getProjectCubeSettings = (projectId: string): CubeSettings => {
@@ -1956,23 +2252,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   };
 
-  const updateCubeSettings: AppContextValue["updateCubeSettings"] = (projectId, patch) => {
+  const updateCubeSettings: AppContextValue["updateCubeSettings"] = async (projectId, patch) => {
     const base = getProjectCubeSettings(projectId);
     const updated: CubeSettings = { ...base, ...patch, projectId };
+    if (
+      updated.target7dPct <= 0 ||
+      updated.target7dPct > 150 ||
+      updated.target14dPct <= 0 ||
+      updated.target14dPct > 150
+    ) {
+      return { ok: false, error: "Strength target percentages must be between 1 and 150." };
+    }
+    if (isSupabaseConfigured()) {
+      const res = await syncCubeSettingsToSupabase(updated);
+      if (!res.ok) return res;
+    }
     setState((s) => ({
       ...s,
       cubeSettings: s.cubeSettings.some((x) => x.projectId === projectId)
         ? s.cubeSettings.map((x) => (x.projectId === projectId ? updated : x))
         : [...s.cubeSettings, updated],
     }));
-    if (isSupabaseConfigured()) {
-      void syncCubeSettingsToSupabase(updated);
-    }
+    return { ok: true };
   };
 
-  const registerCubeSample: AppContextValue["registerCubeSample"] = (params) => {
+  const registerCubeSample: AppContextValue["registerCubeSample"] = async (params) => {
     if (!currentUser || !currentOrg) {
       return { ok: false, error: "You must be signed in." };
+    }
+    if (!hasProjectNodeAccess(params.projectId, "quality.cube", "create")) {
+      return { ok: false, error: "You do not have permission to register cube samples." };
     }
     if (!params.grade) return { ok: false, error: "Concrete grade is required." };
     if (!params.pourVolumeM3 || params.pourVolumeM3 <= 0) {
@@ -1983,14 +2292,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const { fck } = getGradeSpec(params.grade);
     const nowIso = new Date().toISOString();
     const id = newUuid();
+    const isCloud = isSupabaseConfigured();
     const projSamples = state.cubeSamples.filter((s) => s.projectId === params.projectId);
-    const cubeId = `CUBE-${String(projSamples.length + 1).padStart(4, "0")}`;
+    const localCubeId = `CUBE-${String(projSamples.length + 1).padStart(4, "0")}`;
+    let finalCubeId = isCloud ? "AUTO" : localCubeId;
+
     const linkedRfi = params.rfiId
       ? state.rfis.find((r) => r.id === params.rfiId)
       : undefined;
     const contractorOrg =
       state.orgs.find((o) => o.id === (params.contractorOrgId ?? linkedRfi?.contractorOrgId)) ??
       currentOrg;
+
+    let uploadedPhoto = params.castingPhoto;
+    if (isCloud && params.castingPhoto) {
+      try {
+        const tenantPrefix = currentUser.tenantId ?? state.tenant?.id ?? "default";
+        uploadedPhoto = await uploadAttachmentToStorage(
+          `${tenantPrefix}/${params.projectId}/cubes/${id}`,
+          params.castingPhoto
+        );
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Failed to upload casting photo.",
+        };
+      }
+    }
 
     const castingIso = new Date(params.castingAt).toISOString();
     const evt: CubeAuditEvent = {
@@ -2008,7 +2336,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const sample: CubeSample = {
       id,
-      cubeId,
+      cubeId: finalCubeId,
       projectId: params.projectId,
       contractorOrgId: contractorOrg.id,
       contractorOrgName: contractorOrg.name,
@@ -2030,7 +2358,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       slumpMm: params.slumpMm,
       labType: params.labType,
       cubeLabels: params.cubeLabels?.map((l) => l.trim()) ?? [],
-      castingPhoto: params.castingPhoto,
+      castingPhoto: uploadedPhoto,
       status: "Curing",
       tags: [],
       due7d: computeDueDateIso(castingIso, 7),
@@ -2046,17 +2374,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       auditLog: [evt],
     };
 
-    setState((s) => ({ ...s, cubeSamples: [sample, ...s.cubeSamples] }));
-    if (isSupabaseConfigured()) {
-      void (async () => {
-        const uploadedPhoto = sample.castingPhoto
-          ? await uploadAttachmentToStorage(`cubes/${sample.id}`, sample.castingPhoto)
-          : undefined;
-        await syncCubeSampleToSupabase({ ...sample, castingPhoto: uploadedPhoto });
-        await insertCubeAuditEventToSupabase(evt);
-      })();
+    if (isCloud) {
+      const syncRes = await syncCubeSampleToSupabase(sample);
+      if (!syncRes.ok) {
+        return { ok: false, error: syncRes.error ?? "Failed to save cube sample." };
+      }
+      if (syncRes.cubeId) finalCubeId = syncRes.cubeId;
+      await insertCubeAuditEventToSupabase(evt);
     }
-    return { ok: true, sample };
+
+    const finalSample = { ...sample, cubeId: finalCubeId };
+    setState((s) => ({ ...s, cubeSamples: [finalSample, ...s.cubeSamples] }));
+    return { ok: true, sample: finalSample };
   };
 
   const applyResultAndEvaluate = (
@@ -2137,10 +2466,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return nextAll;
   };
 
-  const enterCubeTestResult: AppContextValue["enterCubeTestResult"] = (params) => {
+  const enterCubeTestResult: AppContextValue["enterCubeTestResult"] = async (params) => {
     if (!currentUser) return { ok: false, error: "Not signed in." };
     const sample = state.cubeSamples.find((s) => s.id === params.sampleId);
     if (!sample) return { ok: false, error: "Sample not found." };
+    if (!hasProjectNodeAccess(sample.projectId, "quality.cube", "edit")) {
+      return { ok: false, error: "You do not have permission to enter cube test results." };
+    }
     if (sample.results.some((r) => r.ageDays === params.ageDays)) {
       return { ok: false, error: `${params.ageDays}-day result already submitted & locked.` };
     }
@@ -2193,6 +2525,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }));
     }
 
+    let uploadedAtts = params.attachments;
+    if (isSupabaseConfigured()) {
+      try {
+        const tenantPrefix = currentUser.tenantId ?? state.tenant?.id ?? "default";
+        uploadedAtts = await Promise.all(
+          params.attachments.map((a) =>
+            uploadAttachmentToStorage(`${tenantPrefix}/${sample.projectId}/cubes/${sample.id}`, a)
+          )
+        );
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Failed to upload evidence.",
+        };
+      }
+    }
+
     const { averageMpa, isValid } = evaluateThreeCubeSpecimens(specimens);
     const result: CubeResult = {
       id: newUuid(),
@@ -2203,7 +2552,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       isValid,
       isLate: isLateTestEntry(params.testDate, dueIso),
       labType: params.labType,
-      attachments: params.attachments,
+      attachments: uploadedAtts,
       enteredByPersonId: currentUser.id,
       enteredByName: `${currentUser.firstName} ${currentUser.lastName}`,
       isLocked: true,
@@ -2222,42 +2571,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       details: `${params.ageDays}-day avg ${averageMpa} MPa (${isValid ? "Valid" : "Invalid >15%"})`,
     };
 
+    const prevById = new Map(state.cubeSamples.map((s) => [s.id, s]));
     const nextSamples = applyResultAndEvaluate(sample, result, evt, state.cubeSamples);
-    setState((s) => ({ ...s, cubeSamples: nextSamples }));
 
     if (isSupabaseConfigured()) {
-      const updatedTarget = nextSamples.find((s) => s.id === sample.id);
-      if (updatedTarget) {
-        void (async () => {
-          const uploadedAtts = await Promise.all(
-            result.attachments.map((a) => uploadAttachmentToStorage(`cubes/${sample.id}`, a))
-          );
-          const syncedSample: CubeSample = {
-            ...updatedTarget,
-            results: updatedTarget.results.map((r) =>
-              r.id === result.id ? { ...r, attachments: uploadedAtts } : r
-            ),
-          };
-          await syncCubeSampleToSupabase(syncedSample);
-          await insertCubeAuditEventToSupabase(evt);
-        })();
+      // Sync EVERY sample whose status, evaluations, results, or tags changed (e.g. all 4 samples in group!)
+      const modifiedSamples = nextSamples.filter((s) => s !== prevById.get(s.id));
+      const syncRes = await syncCubeSamplesBatchToSupabase(modifiedSamples);
+      if (!syncRes.ok) {
+        return { ok: false, error: syncRes.error ?? "Failed to save test results to Supabase." };
       }
+      await insertCubeAuditEventToSupabase(evt);
     }
+
+    setState((s) => ({ ...s, cubeSamples: nextSamples }));
     return { ok: true };
   };
 
-  const approveCubeCorrection: AppContextValue["approveCubeCorrection"] = (params) => {
+  const approveCubeCorrection: AppContextValue["approveCubeCorrection"] = async (params) => {
     if (!currentUser) return { ok: false, error: "Not signed in." };
-    if (currentUser.role !== "pm_qc" && currentUser.role !== "admin") {
-      return { ok: false, error: "Only QC Head (PM) or Admin can approve corrections." };
-    }
-    if (!params.reason.trim()) {
-      return { ok: false, error: "Correction reason is mandatory." };
-    }
     const sample = state.cubeSamples.find((s) => s.id === params.sampleId);
     const oldRes = sample?.results.find((r) => r.ageDays === params.ageDays);
     if (!sample || !oldRes) {
       return { ok: false, error: "Existing result not found." };
+    }
+    const canCorrect =
+      currentUser.role === "admin" ||
+      currentUser.role === "pm_qc" ||
+      hasProjectNodeAccess(sample.projectId, "quality.cube", "admin");
+    if (!canCorrect) {
+      return { ok: false, error: "Only QC Head (PM) or Admin can approve corrections." };
+    }
+    if (!params.reason.trim()) {
+      return { ok: false, error: "Correction reason is mandatory." };
     }
 
     const settings = getProjectCubeSettings(sample.projectId);
@@ -2298,25 +2644,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       details: `Corrected from ${oldRes.averageMpa} MPa to ${averageMpa} MPa`,
     };
 
+    const prevById = new Map(state.cubeSamples.map((s) => [s.id, s]));
     const nextSamples = applyResultAndEvaluate(sample, newRes, evt, state.cubeSamples);
-    setState((s) => ({ ...s, cubeSamples: nextSamples }));
     if (isSupabaseConfigured()) {
-      const updated = nextSamples.find((s) => s.id === sample.id);
-      if (updated) {
-        void syncCubeSampleToSupabase(updated);
-        void insertCubeAuditEventToSupabase(evt);
-      }
+      const modifiedSamples = nextSamples.filter((s) => s !== prevById.get(s.id));
+      const syncRes = await syncCubeSamplesBatchToSupabase(modifiedSamples);
+      if (!syncRes.ok) return { ok: false, error: syncRes.error };
+      await insertCubeAuditEventToSupabase(evt);
     }
+    setState((s) => ({ ...s, cubeSamples: nextSamples }));
     return { ok: true };
   };
 
-  const orderCubeInvestigation: AppContextValue["orderCubeInvestigation"] = (
+  const orderCubeInvestigation: AppContextValue["orderCubeInvestigation"] = async (
     sampleId,
     investigationType,
     reason
   ) => {
     if (!currentUser) return { ok: false, error: "Not signed in." };
-    if (currentUser.role !== "pm_qc" && currentUser.role !== "admin") {
+    const target = state.cubeSamples.find((s) => s.id === sampleId);
+    if (!target) return { ok: false, error: "Sample not found." };
+    const canOrder =
+      currentUser.role === "admin" ||
+      currentUser.role === "pm_qc" ||
+      hasProjectNodeAccess(target.projectId, "quality.cube", "admin") ||
+      hasProjectNodeAccess(target.projectId, "quality.qcQueue", "admin");
+    if (!canOrder) {
       return { ok: false, error: "Only QC Head or Admin can order investigations." };
     }
     if (!reason.trim()) return { ok: false, error: "Reason is mandatory." };
@@ -2345,29 +2698,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       serverTime: nowIso,
       reason: reason.trim(),
     };
+    const updated: CubeSample = {
+      ...target,
+      status: nextStatus,
+      updatedAt: nowIso,
+      investigations: [...target.investigations, inv],
+      auditLog: [...target.auditLog, evt],
+    };
+
+    if (isSupabaseConfigured()) {
+      const syncRes = await syncCubeSampleToSupabase(updated);
+      if (!syncRes.ok) return { ok: false, error: syncRes.error };
+      await insertCubeAuditEventToSupabase(evt);
+    }
 
     setState((s) => ({
       ...s,
-      cubeSamples: s.cubeSamples.map((sample) => {
-        if (sample.id !== sampleId) return sample;
-        const updated: CubeSample = {
-          ...sample,
-          status: nextStatus,
-          updatedAt: nowIso,
-          investigations: [...sample.investigations, inv],
-          auditLog: [...sample.auditLog, evt],
-        };
-        if (isSupabaseConfigured()) {
-          void syncCubeSampleToSupabase(updated);
-          void insertCubeAuditEventToSupabase(evt);
-        }
-        return updated;
-      }),
+      cubeSamples: s.cubeSamples.map((sample) => (sample.id === sampleId ? updated : sample)),
     }));
     return { ok: true };
   };
 
-  const enterCoreResults: AppContextValue["enterCoreResults"] = (
+  const enterCoreResults: AppContextValue["enterCoreResults"] = async (
     sampleId,
     coreValues,
     coreReport
@@ -2385,6 +2737,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const { passed, meanMpa } = evaluateCoreStrengths(coreValues, sample.fck);
     const nowIso = new Date().toISOString();
 
+    let uploadedReport = coreReport;
+    if (isSupabaseConfigured()) {
+      try {
+        const tenantPrefix = currentUser.tenantId ?? state.tenant?.id ?? "default";
+        uploadedReport = await uploadAttachmentToStorage(
+          `${tenantPrefix}/${sample.projectId}/cubes/${sampleId}`,
+          coreReport
+        );
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Failed to upload core report.",
+        };
+      }
+    }
+
     const evt: CubeAuditEvent = {
       id: newUuid(),
       sampleId,
@@ -2397,63 +2765,77 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       details: `Core mean ${meanMpa} MPa — ${passed ? "Passed (R12)" : "Failed (R12) -> Final review"}`,
     };
 
+    const invs = [...sample.investigations];
+    const lastIdx = invs.length - 1;
+    if (lastIdx >= 0) {
+      invs[lastIdx] = {
+        ...invs[lastIdx],
+        coreValues,
+        coreMeanMpa: meanMpa,
+        corePassed: passed,
+        coreReport: uploadedReport,
+      };
+    }
+    const updated: CubeSample = {
+      ...sample,
+      status: passed ? "Passed" : "Final review",
+      tags: passed
+        ? sample.tags.filter((t) => t !== "Strength not yet achieved")
+        : sample.tags,
+      updatedAt: nowIso,
+      investigations: invs,
+      auditLog: [...sample.auditLog, evt],
+    };
+
+    if (isSupabaseConfigured()) {
+      const syncRes = await syncCubeSampleToSupabase(updated);
+      if (!syncRes.ok) return { ok: false, error: syncRes.error };
+      await insertCubeAuditEventToSupabase(evt);
+    }
+
     setState((s) => ({
       ...s,
-      cubeSamples: s.cubeSamples.map((sm) => {
-        if (sm.id !== sampleId) return sm;
-        const invs = [...sm.investigations];
-        const lastIdx = invs.length - 1;
-        if (lastIdx >= 0) {
-          invs[lastIdx] = {
-            ...invs[lastIdx],
-            coreValues,
-            coreMeanMpa: meanMpa,
-            corePassed: passed,
-            coreReport,
-          };
-        }
-        const updated: CubeSample = {
-          ...sm,
-          status: passed ? "Passed" : "Final review",
-          tags: passed
-            ? sm.tags.filter((t) => t !== "Strength not yet achieved")
-            : sm.tags,
-          updatedAt: nowIso,
-          investigations: invs,
-          auditLog: [...sm.auditLog, evt],
-        };
-        if (isSupabaseConfigured()) {
-          void (async () => {
-            const uploadedReport = await uploadAttachmentToStorage(
-              `cubes/${sampleId}`,
-              coreReport
-            );
-            const finalInvs = updated.investigations.map((iv, idx) =>
-              idx === lastIdx ? { ...iv, coreReport: uploadedReport } : iv
-            );
-            await syncCubeSampleToSupabase({ ...updated, investigations: finalInvs });
-            await insertCubeAuditEventToSupabase(evt);
-          })();
-        }
-        return updated;
-      }),
+      cubeSamples: s.cubeSamples.map((sm) => (sm.id === sampleId ? updated : sm)),
     }));
     return { ok: true };
   };
 
-  const recordCubeFinalDecision: AppContextValue["recordCubeFinalDecision"] = (
+  const recordCubeFinalDecision: AppContextValue["recordCubeFinalDecision"] = async (
     sampleId,
     decision,
     reason,
     consultantAdvice
   ) => {
     if (!currentUser) return { ok: false, error: "Not signed in." };
-    if (currentUser.role !== "pm_qc" && currentUser.role !== "admin") {
+    const sample = state.cubeSamples.find((s) => s.id === sampleId);
+    if (!sample) return { ok: false, error: "Sample not found." };
+    const canDecide =
+      currentUser.role === "admin" ||
+      currentUser.role === "pm_qc" ||
+      hasProjectNodeAccess(sample.projectId, "quality.cube", "admin") ||
+      hasProjectNodeAccess(sample.projectId, "quality.qcQueue", "admin");
+    if (!canDecide) {
       return { ok: false, error: "Only QC Head or Admin can record final decision." };
     }
     if (!reason.trim()) return { ok: false, error: "Decision reason is mandatory." };
     if (!consultantAdvice) {
       return { ok: false, error: "Consultant advice file is mandatory." };
+    }
+
+    let uploadedAdvice = consultantAdvice;
+    if (isSupabaseConfigured()) {
+      try {
+        const tenantPrefix = currentUser.tenantId ?? state.tenant?.id ?? "default";
+        uploadedAdvice = await uploadAttachmentToStorage(
+          `${tenantPrefix}/${sample.projectId}/cubes/${sampleId}`,
+          consultantAdvice
+        );
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Failed to upload consultant advice.",
+        };
+      }
     }
 
     const nowIso = new Date().toISOString();
@@ -2469,65 +2851,56 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       reason: reason.trim(),
     };
 
+    const invs = [...sample.investigations];
+    const lastIdx = invs.length - 1;
+    if (lastIdx >= 0) {
+      invs[lastIdx] = {
+        ...invs[lastIdx],
+        finalDecision: decision,
+        finalReason: reason.trim(),
+        consultantAdvice: uploadedAdvice,
+        decidedByName: actorName,
+        decidedAt: nowIso,
+        isLocked: true,
+      };
+    } else {
+      invs.push({
+        id: newUuid(),
+        sampleId,
+        investigationType: "Non-destructive / Other",
+        orderedByName: actorName,
+        orderReason: reason.trim(),
+        orderedAt: nowIso,
+        coreValues: [],
+        finalDecision: decision,
+        finalReason: reason.trim(),
+        consultantAdvice: uploadedAdvice,
+        decidedByName: actorName,
+        decidedAt: nowIso,
+        isLocked: true,
+      });
+    }
+    const updated: CubeSample = {
+      ...sample,
+      status: decision === "Keep" ? "Passed" : "Final review",
+      tags:
+        decision === "Keep"
+          ? sample.tags.filter((t) => t !== "Strength not yet achieved")
+          : sample.tags,
+      updatedAt: nowIso,
+      investigations: invs,
+      auditLog: [...sample.auditLog, evt],
+    };
+
+    if (isSupabaseConfigured()) {
+      const syncRes = await syncCubeSampleToSupabase(updated);
+      if (!syncRes.ok) return { ok: false, error: syncRes.error };
+      await insertCubeAuditEventToSupabase(evt);
+    }
+
     setState((s) => ({
       ...s,
-      cubeSamples: s.cubeSamples.map((sm) => {
-        if (sm.id !== sampleId) return sm;
-        const invs = [...sm.investigations];
-        const lastIdx = invs.length - 1;
-        if (lastIdx >= 0) {
-          invs[lastIdx] = {
-            ...invs[lastIdx],
-            finalDecision: decision,
-            finalReason: reason.trim(),
-            consultantAdvice,
-            decidedByName: actorName,
-            decidedAt: nowIso,
-            isLocked: true,
-          };
-        } else {
-          invs.push({
-            id: newUuid(),
-            sampleId,
-            investigationType: "Non-destructive / Other",
-            orderedByName: actorName,
-            orderReason: reason.trim(),
-            orderedAt: nowIso,
-            coreValues: [],
-            finalDecision: decision,
-            finalReason: reason.trim(),
-            consultantAdvice,
-            decidedByName: actorName,
-            decidedAt: nowIso,
-            isLocked: true,
-          });
-        }
-        const updated: CubeSample = {
-          ...sm,
-          status: decision === "Keep" ? "Passed" : "Final review",
-          tags:
-            decision === "Keep"
-              ? sm.tags.filter((t) => t !== "Strength not yet achieved")
-              : sm.tags,
-          updatedAt: nowIso,
-          investigations: invs,
-          auditLog: [...sm.auditLog, evt],
-        };
-        if (isSupabaseConfigured()) {
-          void (async () => {
-            const uploadedAdvice = await uploadAttachmentToStorage(
-              `cubes/${sampleId}`,
-              consultantAdvice
-            );
-            const finalInvs = updated.investigations.map((iv, idx) =>
-              idx === invs.length - 1 ? { ...iv, consultantAdvice: uploadedAdvice } : iv
-            );
-            await syncCubeSampleToSupabase({ ...updated, investigations: finalInvs });
-            await insertCubeAuditEventToSupabase(evt);
-          })();
-        }
-        return updated;
-      }),
+      cubeSamples: s.cubeSamples.map((sm) => (sm.id === sampleId ? updated : sm)),
     }));
     return { ok: true };
   };
@@ -2546,6 +2919,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       value={{
         ...state,
         isCloudConnected,
+        isHydrated: hydrated,
         currentUser,
         currentOrg,
         signIn,
@@ -2567,6 +2941,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         deleteProjectGroup,
         fetchTemplateGroups,
         hasProjectAccess,
+        hasProjectNodeAccess,
+        isProjectContractorMember,
         addWbsNode,
         updateWbsNode,
         deleteWbsNode,

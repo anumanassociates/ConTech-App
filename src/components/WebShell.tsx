@@ -31,48 +31,60 @@ export function WebShell({
   const router = useRouter();
   const {
     isCloudConnected,
+    isHydrated,
+    tenant,
     currentUser,
     currentOrg,
     orgs,
     people,
     projects,
+    projectMembers,
     rfis,
     signInAsPerson,
     signOut,
     addDelegation,
     hasProjectAccess,
+    hasProjectNodeAccess,
+    isProjectContractorMember,
   } = useApp();
   const [showSwitcher, setShowSwitcher] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showDelegateModal, setShowDelegateModal] = useState(false);
   const [delegateToId, setDelegateToId] = useState("");
-  const [delegateStart, setDelegateStart] = useState("2026-12-04");
-  const [delegateEnd, setDelegateEnd] = useState("2026-12-10");
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const [delegateStart, setDelegateStart] = useState(todayIso);
+  const [delegateEnd, setDelegateEnd] = useState(todayIso);
+  const [delegateError, setDelegateError] = useState("");
 
   const project = projectId ? projects.find((p) => p.id === projectId) : undefined;
   const qcPeople = people.filter((p) => {
-    if (p.status !== "Active") return false;
+    if (p.status !== "Active" || p.id === currentUser?.id) return false;
+    if (project) {
+      const mem = projectMembers.find(
+        (m) => m.projectId === project.id && m.personId === p.id && m.active
+      );
+      if (!mem) return false;
+    }
     const org = orgs.find((o) => o.id === p.orgId);
-    return org?.type === "qc_team" || p.department === "QC";
+    return org?.type !== "contractor" && p.role !== "contractor_engineer" && p.role !== "pm_contractor";
   });
-  const resolvedDelegateToId = qcPeople.some(
-    (p) => p.id === delegateToId && p.id !== currentUser?.id
-  )
+  const resolvedDelegateToId = qcPeople.some((p) => p.id === delegateToId)
     ? delegateToId
-    : qcPeople.find((p) => p.id !== currentUser?.id)?.id ?? "";
+    : qcPeople[0]?.id ?? "";
 
   useEffect(() => {
-    if (isCloudConnected && !currentUser) {
+    if (isCloudConnected && isHydrated && !currentUser) {
       router.replace("/login");
     }
-  }, [isCloudConnected, currentUser, router]);
+  }, [isCloudConnected, isHydrated, currentUser, router]);
 
   // Build role-aware notifications (especially Returned/Rejected reasons for contractors)
   const notifications = rfis
     .filter((r) => {
       if (!currentUser) return false;
-      if (currentUser.role === "contractor_engineer" || currentUser.role === "pm_contractor") {
-        return r.contractorOrgId === currentUser.orgId;
+      if (!hasProjectAccess(r.projectId, "rfi", "view")) return false;
+      if (isProjectContractorMember(r.projectId)) {
+        return r.contractorOrgId === currentUser.orgId || r.createdByPersonId === currentUser.id;
       }
       return true;
     })
@@ -127,16 +139,16 @@ export function WebShell({
             </span>
           </Link>
 
-          {orgs[0]?.logoUrl && (
+          {(tenant?.logoUrl || orgs[0]?.logoUrl) && (
             <div className="hidden sm:flex items-center gap-2 pl-4 border-l border-[#C4C5D7]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={orgs[0].logoUrl}
-                alt={orgs[0].name}
+                src={tenant?.logoUrl ?? orgs[0]?.logoUrl}
+                alt={tenant?.name ?? orgs[0]?.name ?? "Company"}
                 className="h-7 max-w-[110px] object-contain"
               />
               <span className="text-xs font-bold text-[#434655]">
-                {orgs[0].name}
+                {tenant?.name ?? orgs[0]?.name}
               </span>
             </div>
           )}
@@ -351,72 +363,82 @@ export function WebShell({
               </div>
 
               <nav className="space-y-1">
-                <Link
-                  href={`/projects/${project.id}/setup`}
-                  className={`flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-sm font-bold ${
-                    pathname.includes("/setup")
-                      ? "bg-[#E0E1F4] text-[#0037B0]"
-                      : "text-[#434655] hover:bg-[#F2F4F6]"
-                  }`}
-                >
-                  <SlidersHorizontal className="w-4 h-4" />
-                  Project Setup
-                </Link>
-                <Link
-                  href={`/projects/${project.id}/site-data`}
-                  className={`flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-sm font-bold ${
-                    pathname.includes("/site-data") || pathname.includes("/quality")
-                      ? "bg-[#E0E1F4] text-[#0037B0]"
-                      : "text-[#434655] hover:bg-[#F2F4F6]"
-                  }`}
-                >
-                  <FolderKanban className="w-4 h-4" />
-                  Site Data
-                </Link>
-                <div className="pl-4 space-y-1">
-                  <div className="px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#747686]">
-                    Quality
-                  </div>
-                  <div className="pl-3 space-y-1 border-l border-[#C4C5D7] ml-3">
+                {hasProjectAccess(project.id, "projectSetup", "view") && (
+                  <Link
+                    href={`/projects/${project.id}/setup`}
+                    className={`flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-sm font-bold ${
+                      pathname.includes("/setup")
+                        ? "bg-[#E0E1F4] text-[#0037B0]"
+                        : "text-[#434655] hover:bg-[#F2F4F6]"
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-4 h-4" />
+                    Project Setup
+                  </Link>
+                )}
+                {(hasProjectAccess(project.id, "rfi", "view") ||
+                  hasProjectAccess(project.id, "cube", "view") ||
+                  hasProjectAccess(project.id, "qcQueue", "view")) && (
+                  <>
                     <Link
-                      href={`/projects/${project.id}/quality/rfi`}
-                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-xs font-bold ${
-                        pathname.includes("/quality/rfi")
-                          ? "bg-[#F2F4F6] text-[#0037B0]"
+                      href={`/projects/${project.id}/site-data`}
+                      className={`flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-sm font-bold ${
+                        pathname.includes("/site-data") || pathname.includes("/quality")
+                          ? "bg-[#E0E1F4] text-[#0037B0]"
                           : "text-[#434655] hover:bg-[#F2F4F6]"
                       }`}
                     >
-                      <Building2 className="w-3.5 h-3.5" />
-                      RFI
+                      <FolderKanban className="w-4 h-4" />
+                      Site Data
                     </Link>
-                    <Link
-                      href={`/projects/${project.id}/quality/cubes`}
-                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-xs font-bold ${
-                        pathname.includes("/quality/cubes")
-                          ? "bg-[#F2F4F6] text-[#0037B0]"
-                          : "text-[#434655] hover:bg-[#F2F4F6]"
-                      }`}
-                    >
-                      <Box className="w-3.5 h-3.5" />
-                      Cube
-                    </Link>
-                    {(currentUser?.role === "qc_lead" ||
-                      currentUser?.role === "pm_qc" ||
-                      currentUser?.role === "admin") && (
-                      <Link
-                        href={`/projects/${project.id}/quality/queue`}
-                        className={`flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-xs font-bold ${
-                          pathname.includes("/quality/queue")
-                            ? "bg-[#F2F4F6] text-[#0037B0]"
-                            : "text-[#434655] hover:bg-[#F2F4F6]"
-                        }`}
-                      >
-                        <UserCheck className="w-3.5 h-3.5" />
-                        QC Lead Queue
-                      </Link>
-                    )}
-                  </div>
-                </div>
+                    <div className="pl-4 space-y-1">
+                      <div className="px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#747686]">
+                        Quality
+                      </div>
+                      <div className="pl-3 space-y-1 border-l border-[#C4C5D7] ml-3">
+                        {hasProjectAccess(project.id, "rfi", "view") && (
+                          <Link
+                            href={`/projects/${project.id}/quality/rfi`}
+                            className={`flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-xs font-bold ${
+                              pathname.includes("/quality/rfi")
+                                ? "bg-[#F2F4F6] text-[#0037B0]"
+                                : "text-[#434655] hover:bg-[#F2F4F6]"
+                            }`}
+                          >
+                            <Building2 className="w-3.5 h-3.5" />
+                            RFI
+                          </Link>
+                        )}
+                        {hasProjectAccess(project.id, "cube", "view") && (
+                          <Link
+                            href={`/projects/${project.id}/quality/cubes`}
+                            className={`flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-xs font-bold ${
+                              pathname.includes("/quality/cubes")
+                                ? "bg-[#F2F4F6] text-[#0037B0]"
+                                : "text-[#434655] hover:bg-[#F2F4F6]"
+                            }`}
+                          >
+                            <Box className="w-3.5 h-3.5" />
+                            Cube
+                          </Link>
+                        )}
+                        {hasProjectAccess(project.id, "qcQueue", "view") && (
+                          <Link
+                            href={`/projects/${project.id}/quality/queue`}
+                            className={`flex items-center gap-2 px-2.5 py-1.5 rounded-[6px] text-xs font-bold ${
+                              pathname.includes("/quality/queue")
+                                ? "bg-[#F2F4F6] text-[#0037B0]"
+                                : "text-[#434655] hover:bg-[#F2F4F6]"
+                            }`}
+                          >
+                            <UserCheck className="w-3.5 h-3.5" />
+                            QC Lead Queue
+                          </Link>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
                 <Link
                   href={`/projects/${project.id}/dashboard`}
                   className={`flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-sm font-bold ${
@@ -429,10 +451,14 @@ export function WebShell({
                   Dashboard
                 </Link>
 
-                {currentUser?.role === "qc_lead" && (
+                {(hasProjectNodeAccess(project.id, "quality.qcQueue", "admin") ||
+                  currentUser?.role === "qc_lead") && (
                   <button
                     type="button"
-                    onClick={() => setShowDelegateModal(true)}
+                    onClick={() => {
+                      setDelegateError("");
+                      setShowDelegateModal(true);
+                    }}
                     className="w-full flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-sm font-bold text-[#006A63] hover:bg-[#99EFE5]/40"
                   >
                     <ArrowLeftRight className="w-4 h-4" />
@@ -442,15 +468,17 @@ export function WebShell({
               </nav>
             </div>
 
-            <div className="pt-4 border-t border-[#ECEEF0]">
-              <Link
-                href={`/projects/${project.id}/setup?tab=quality`}
-                className="flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-sm font-bold text-[#434655] hover:bg-[#F2F4F6]"
-              >
-                <Settings className="w-4 h-4" />
-                Setting
-              </Link>
-            </div>
+            {hasProjectNodeAccess(project.id, "projectSetup.qualitySla", "view") && (
+              <div className="pt-4 border-t border-[#ECEEF0]">
+                <Link
+                  href={`/projects/${project.id}/setup?tab=quality`}
+                  className="flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-sm font-bold text-[#434655] hover:bg-[#F2F4F6]"
+                >
+                  <Settings className="w-4 h-4" />
+                  Setting
+                </Link>
+              </div>
+            )}
           </aside>
         )}
 
@@ -513,6 +541,11 @@ export function WebShell({
                 </div>
               </div>
             </div>
+            {delegateError && (
+              <div className="p-2.5 rounded-[6px] bg-[#FFDAD6] border border-[#FCA5A5] text-xs font-bold text-[#93000A]">
+                {delegateError}
+              </div>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -523,15 +556,19 @@ export function WebShell({
               </button>
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   if (!resolvedDelegateToId) return;
-                  addDelegation({
+                  const res = await addDelegation({
                     projectId: project.id,
                     fromPersonId: currentUser.id,
                     toPersonId: resolvedDelegateToId,
                     startDate: delegateStart,
                     endDate: delegateEnd,
                   });
+                  if (!res.ok) {
+                    setDelegateError(res.error ?? "Failed to save delegation.");
+                    return;
+                  }
                   setShowDelegateModal(false);
                 }}
                 className="px-4 py-2 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"

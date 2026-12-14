@@ -24,6 +24,7 @@ export default function MobileRfiDecisionPage({
     projects,
     rfis,
     currentUser,
+    isProjectContractorMember,
     startReview,
     recordDecision,
     addRfiComment,
@@ -47,9 +48,10 @@ export default function MobileRfiDecisionPage({
       currentUser &&
       rfi.status === "Assigned" &&
       (rfi.assignedToPersonId === currentUser.id ||
-        currentUser.role === "qc_lead")
+        currentUser.role === "qc_lead" ||
+        hasProjectAccess(rfi.projectId, "qcQueue", "admin"))
     ) {
-      startReview(rfi.id);
+      void startReview(rfi.id);
     }
   }, [rfi?.id, rfi?.status, currentUser?.id]);
 
@@ -61,7 +63,8 @@ export default function MobileRfiDecisionPage({
     );
   }
 
-  if (!canUserSeeRfi(rfi, currentUser, currentUser.role)) {
+  const isContractor = isProjectContractorMember(project.id);
+  if (!canUserSeeRfi(rfi, currentUser, currentUser.role, isContractor)) {
     return (
       <MobileShell title="Access Denied" backHref="/m" hideBottomNav>
         <div className="p-3 rounded-[6px] bg-[#FFDAD6] text-xs font-bold text-[#93000A]">
@@ -80,9 +83,8 @@ export default function MobileRfiDecisionPage({
     (currentUser.role === "admin" ||
       currentUser.role === "qc_lead" ||
       currentUser.role === "pm_qc" ||
-      (currentUser.role === "qc_inspector" &&
-        rfi.assignedToPersonId === currentUser.id) ||
-      hasProjectAccess(rfi.projectId, "qcQueue", "edit"));
+      (rfi.assignedToPersonId === currentUser.id && hasProjectAccess(rfi.projectId, "rfi", "edit")) ||
+      hasProjectAccess(rfi.projectId, "qcQueue", "admin"));
 
   const canDirectComment =
     currentUser.role === "admin" ||
@@ -95,6 +97,10 @@ export default function MobileRfiDecisionPage({
     const files = e.target.files;
     if (!files || files.length === 0) return;
     Array.from(files).forEach((file) => {
+      if (file.size > 5 * 1024 * 1024) {
+        setError(`${file.name} exceeds 5 MB upload limit.`);
+        return;
+      }
       const reader = new FileReader();
       reader.onload = () => {
         const att: RfiAttachment = {
@@ -112,9 +118,9 @@ export default function MobileRfiDecisionPage({
     e.target.value = "";
   };
 
-  const handleRecord = () => {
+  const handleRecord = async () => {
     setError("");
-    const res = recordDecision(rfi.id, decision, remarks, qcPhotos);
+    const res = await recordDecision(rfi.id, decision, remarks, qcPhotos);
     if (!res.ok) {
       setError(res.error ?? "Unable to record decision");
       return;
@@ -248,7 +254,10 @@ export default function MobileRfiDecisionPage({
         {canUserWithdraw(rfi, currentUser) && (
           <button
             type="button"
-            onClick={() => withdrawRfi(rfi.id, "Withdrawn on mobile")}
+            onClick={async () => {
+              const res = await withdrawRfi(rfi.id, "Withdrawn on mobile");
+              if (!res.ok && res.error) setError(res.error);
+            }}
             className="w-full py-2 rounded-[6px] border border-[#BA1A1A] text-[#BA1A1A] text-xs font-bold"
           >
             Withdraw RFI
@@ -393,8 +402,8 @@ export default function MobileRfiDecisionPage({
               />
               <button
                 type="button"
-                onClick={() => {
-                  const res = addRfiComment(rfi.id, directComment);
+                onClick={async () => {
+                  const res = await addRfiComment(rfi.id, directComment);
                   if (!res.ok) {
                     setError(res.error ?? "Failed to post comment");
                     return;

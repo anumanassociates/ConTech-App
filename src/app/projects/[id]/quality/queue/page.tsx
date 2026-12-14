@@ -15,7 +15,16 @@ export default function QcLeadQueuePage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
-  const { projects, rfis, orgs, people, projectMembers, assignRfi } = useApp();
+  const {
+    projects,
+    rfis,
+    orgs,
+    people,
+    projectMembers,
+    projectGroups,
+    hasProjectAccess,
+    assignRfi,
+  } = useApp();
   const project = projects.find((p) => p.id === id);
 
   const [disciplineFilter, setDisciplineFilter] = useState("All");
@@ -24,11 +33,22 @@ export default function QcLeadQueuePage({
   const [assigningRfiId, setAssigningRfiId] = useState<string | null>(null);
   const [selectedInspectorId, setSelectedInspectorId] = useState("");
   const [reassignReason, setReassignReason] = useState("");
+  const [queueError, setQueueError] = useState("");
 
   if (!project) {
     return (
       <WebShell>
         <div className="text-sm text-[#434655]">Project not found.</div>
+      </WebShell>
+    );
+  }
+
+  if (!hasProjectAccess(id, "qcQueue", "view")) {
+    return (
+      <WebShell projectId={id}>
+        <div className="p-6 bg-[#FFDAD6] border border-[#FCA5A5] rounded-[8px] text-sm font-bold text-[#93000A]">
+          Access restricted: Your project group does not have QC Lead Queue access.
+        </div>
       </WebShell>
     );
   }
@@ -66,17 +86,48 @@ export default function QcLeadQueuePage({
     return true;
   });
 
-  const assignedMemberIds = new Set(
+  const assignedMembersByPerson = new Map(
     projectMembers
       .filter((m) => m.projectId === id && m.active)
-      .map((m) => m.personId)
+      .map((m) => [m.personId, m])
+  );
+  const projectGroupsMap = new Map(
+    projectGroups.filter((g) => g.projectId === id).map((g) => [g.id, g])
   );
 
   const qcInspectors = people.filter((p) => {
-    if (p.status !== "Active" || !assignedMemberIds.has(p.id)) return false;
+    if (p.status !== "Active") return false;
+    const mem = assignedMembersByPerson.get(p.id);
+    if (!mem) return false;
     const org = orgs.find((o) => o.id === p.orgId);
-    const isQcTeam = org?.type === "qc_team" || p.department === "QC";
-    return isQcTeam && (p.role === "qc_inspector" || p.role === "qc_lead");
+    if (
+      org?.type === "contractor" ||
+      p.role === "contractor_engineer" ||
+      p.role === "pm_contractor"
+    ) {
+      return false;
+    }
+    const gIds =
+      mem.groupIds && mem.groupIds.length > 0
+        ? mem.groupIds
+        : mem.groupId
+          ? [mem.groupId]
+          : [];
+    const hasQcGroupPerm = gIds.some((gid) => {
+      const g = projectGroupsMap.get(gid);
+      return Boolean(
+        g?.matrix?.["quality.rfi"]?.edit ||
+          g?.matrix?.["quality.qcQueue"]?.edit ||
+          g?.modules.qcQueue
+      );
+    });
+    return (
+      hasQcGroupPerm ||
+      org?.type === "qc_team" ||
+      p.department === "QC" ||
+      p.role === "qc_inspector" ||
+      p.role === "qc_lead"
+    );
   });
 
   const activeCountFor = (personId: string) =>
@@ -242,15 +293,30 @@ export default function QcLeadQueuePage({
                   className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] bg-[#FFFFFF] text-xs w-56"
                 />
               )}
+        {queueError && (
+          <div className="p-3 rounded-[6px] bg-[#FFDAD6] border border-[#FCA5A5] text-xs font-bold text-[#93000A]">
+            {queueError}
+          </div>
+        )}
+
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   const chosenId = qcInspectors.some((i) => i.id === selectedInspectorId)
                     ? selectedInspectorId
                     : qcInspectors[0]?.id;
                   if (!chosenId) return;
                   if (targetRfi.assignedToPersonId && !reassignReason.trim()) return;
-                  assignRfi(targetRfi.id, chosenId, reassignReason || undefined);
+                  setQueueError("");
+                  const res = await assignRfi(
+                    targetRfi.id,
+                    chosenId,
+                    reassignReason || undefined
+                  );
+                  if (!res.ok) {
+                    setQueueError(res.error ?? "Failed to assign RFI.");
+                    return;
+                  }
                   setAssigningRfiId(null);
                   setReassignReason("");
                 }}

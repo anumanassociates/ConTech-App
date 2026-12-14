@@ -74,11 +74,23 @@ export type PointType = "Hold" | "Witness";
 
 export type ChecklistResult = "Pass" | "Fail" | "N/A";
 
+export interface Tenant {
+  id: string;
+  name: string;
+  logoUrl?: string;
+  logoPath?: string;
+  address?: string;
+  contact?: string;
+  createdAt?: string;
+}
+
 export interface Organization {
   id: string;
+  tenantId?: string;
   name: string;
   type: OrgType;
   logoUrl?: string;
+  logoPath?: string;
   address?: string;
   contact?: string;
 }
@@ -97,6 +109,7 @@ export type Department =
 
 export interface CompanyPerson {
   id: string;
+  tenantId?: string;
   orgId: string;
   employeeId: string;
   firstName: string;
@@ -112,6 +125,7 @@ export interface CompanyPerson {
 
 export interface InviteCode {
   id: string;
+  tenantId?: string;
   code: string;
   projectId: string;
   orgId: string;
@@ -140,6 +154,7 @@ export type ScheduleTemplateType =
 
 export interface Project {
   id: string;
+  tenantId?: string;
   code: string;
   name: string;
   clientName: string;
@@ -207,6 +222,7 @@ export interface RfiAttachment {
   id: string;
   name: string;
   type: string;
+  storagePath?: string;
   dataUrl?: string;
   uploadedAt: string;
   uploadedBy: string;

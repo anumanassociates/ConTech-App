@@ -18,7 +18,16 @@ const DRAFT_KEY = "anuman_cube_reg_draft_v1";
 function MobileRegisterCubeInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { projects, rfis, wbsNodes, currentUser, registerCubeSample } = useApp();
+  const {
+    projects,
+    rfis,
+    wbsNodes,
+    currentUser,
+    hasProjectAccess,
+    isProjectContractorMember,
+    getProjectCubeSettings,
+    registerCubeSample,
+  } = useApp();
   const projectId = searchParams.get("projectId") ?? projects[0]?.id ?? "";
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
 
@@ -33,7 +42,10 @@ function MobileRegisterCubeInner() {
   const [subLocation, setSubLocation] = useState("");
   const [grade, setGrade] = useState("M30");
   const [pourVolume, setPourVolume] = useState("30");
+  const [mixSource, setMixSource] = useState<"RMC Supplier" | "Site Mix">("RMC Supplier");
   const [supplierName, setSupplierName] = useState("");
+  const [challanNo, setChallanNo] = useState("");
+  const [labType, setLabType] = useState("Site Lab");
   const [castingAt, setCastingAt] = useState(() => new Date().toISOString().slice(0, 16));
   const [cubeLabels, setCubeLabels] = useState<[string, string, string]>(["", "", ""]);
   const [castingPhoto, setCastingPhoto] = useState<RfiAttachment | undefined>(undefined);
@@ -63,6 +75,17 @@ function MobileRegisterCubeInner() {
     );
   }
 
+  if (!hasProjectAccess(project.id, "cube", "create") || isProjectContractorMember(project.id)) {
+    return (
+      <MobileShell title="Access Restricted" backHref={`/m/cubes?projectId=${project.id}`} hideBottomNav>
+        <div className="p-3 rounded-[6px] bg-[#FFDAD6] text-xs font-bold text-[#93000A]">
+          Your group does not have permission to register cube samples.
+        </div>
+      </MobileShell>
+    );
+  }
+
+  const cubeSettings = getProjectCubeSettings(project.id);
   const projectRfis = rfis.filter((r) => r.projectId === project.id);
 
   const handleSaveDraft = () => {
@@ -78,11 +101,11 @@ function MobileRegisterCubeInner() {
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
     const wbsPath = wbsSelection.wbsPath || "Project Location";
-    const res = registerCubeSample({
+    const res = await registerCubeSample({
       projectId: project.id,
       rfiId: linkedRfiId || undefined,
       wbsNodeId: wbsSelection.wbsNodeId,
@@ -91,12 +114,12 @@ function MobileRegisterCubeInner() {
       subLocation,
       grade,
       pourVolumeM3: Number(pourVolume),
-      mixSource: "RMC Supplier",
+      mixSource,
       supplierName,
-      challanNo: "",
+      challanNo,
       cementType: "OPC 53",
       castingAt,
-      labType: "Site Lab",
+      labType,
       cubeLabels,
       castingPhoto,
     });
@@ -208,12 +231,41 @@ function MobileRegisterCubeInner() {
               className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] font-mono-tabular text-sm"
             />
           </div>
-          <input
-            placeholder="RMC Supplier / Site Mix"
-            value={supplierName}
-            onChange={(e) => setSupplierName(e.target.value)}
-            className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
-          />
+          <div className="grid grid-cols-2 gap-2">
+            <select
+              value={mixSource}
+              onChange={(e) => setMixSource(e.target.value as "RMC Supplier" | "Site Mix")}
+              className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
+            >
+              <option value="RMC Supplier">RMC Supplier</option>
+              <option value="Site Mix">Site Mix</option>
+            </select>
+            <select
+              value={labType}
+              onChange={(e) => setLabType(e.target.value)}
+              className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm bg-white"
+            >
+              {cubeSettings.labs.map((lab) => (
+                <option key={lab} value={lab}>
+                  {lab}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              placeholder="Supplier / Mix Plant"
+              value={supplierName}
+              onChange={(e) => setSupplierName(e.target.value)}
+              className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+            />
+            <input
+              placeholder="Challan No."
+              value={challanNo}
+              onChange={(e) => setChallanNo(e.target.value)}
+              className="px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+            />
+          </div>
           <input
             type="datetime-local"
             required

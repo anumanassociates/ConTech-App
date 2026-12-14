@@ -1,6 +1,7 @@
 import {
   CompanyPerson,
   DecisionOutcome,
+  Delegation,
   RfiAuditEvent,
   RfiRecord,
   RfiRevision,
@@ -73,15 +74,35 @@ export function validateRevisionForSubmit(
 export function canUserSeeRfi(
   rfi: RfiRecord,
   user: CompanyPerson,
-  userRole: UserRole
+  userRole: UserRole,
+  isContractorScoped?: boolean
 ): boolean {
   if (
     userRole === "contractor_engineer" ||
-    userRole === "pm_contractor"
+    userRole === "pm_contractor" ||
+    isContractorScoped
   ) {
     return rfi.contractorOrgId === user.orgId;
   }
   return true;
+}
+
+export function getActiveDelegator(
+  projectId: string,
+  personId: string,
+  delegations: Delegation[],
+  people: CompanyPerson[],
+  todayStr: string = new Date().toISOString().slice(0, 10)
+): CompanyPerson | null {
+  const activeDel = delegations.find(
+    (d) =>
+      d.projectId === projectId &&
+      d.toPersonId === personId &&
+      d.startDate <= todayStr &&
+      d.endDate >= todayStr
+  );
+  if (!activeDel) return null;
+  return people.find((p) => p.id === activeDel.fromPersonId && p.status === "Active") ?? null;
 }
 
 export function canUserWithdraw(rfi: RfiRecord, user: CompanyPerson): boolean {
@@ -91,9 +112,13 @@ export function canUserWithdraw(rfi: RfiRecord, user: CompanyPerson): boolean {
   );
 }
 
-export function canUserRevoke(rfi: RfiRecord, userRole: UserRole): boolean {
+export function canUserRevoke(
+  rfi: RfiRecord,
+  userRole: UserRole,
+  hasAdminPermission: boolean = false
+): boolean {
   return (
-    userRole === "pm_qc" &&
+    (userRole === "pm_qc" || userRole === "admin" || hasAdminPermission) &&
     (rfi.status === "Approved" || rfi.status === "Approved with comments")
   );
 }

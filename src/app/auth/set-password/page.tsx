@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CheckSquare, KeyRound } from "lucide-react";
 import { getSupabaseClient } from "@/lib/supabase/client";
@@ -13,17 +14,88 @@ export default function SetPasswordPage() {
   const [done, setDone] = useState(false);
   const [loading, setLoading] = useState(false);
   const [ready, setReady] = useState(false);
+  const [hasSession, setHasSession] = useState(false);
 
   useEffect(() => {
     const sb = getSupabaseClient();
     if (!sb) {
       setError("Supabase is not configured.");
+      setReady(true);
       return;
     }
-    // Supabase automatically exchanges hash/code tokens on page load
-    sb.auth.getSession().then(() => {
-      setReady(true);
+
+    let cancelled = false;
+    const {
+      data: { subscription },
+    } = sb.auth.onAuthStateChange((event, session) => {
+      if (cancelled) return;
+      if (
+        session &&
+        (event === "PASSWORD_RECOVERY" || event === "SIGNED_IN" || event === "INITIAL_SESSION")
+      ) {
+        setHasSession(true);
+        setError("");
+        setReady(true);
+      }
     });
+
+    const initRecovery = async () => {
+      try {
+        const searchParams = new URLSearchParams(window.location.search);
+        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+
+        const urlErrorDesc =
+          hashParams.get("error_description") ||
+          searchParams.get("error_description") ||
+          hashParams.get("error") ||
+          searchParams.get("error");
+        if (urlErrorDesc) {
+          if (!cancelled) {
+            setError(decodeURIComponent(urlErrorDesc.replace(/\+/g, " ")));
+            setReady(true);
+          }
+          return;
+        }
+
+        const code = searchParams.get("code");
+        const tokenHash = searchParams.get("token_hash");
+        const otpType = searchParams.get("type");
+
+        if (code) {
+          const { data, error: exErr } = await sb.auth.exchangeCodeForSession(code);
+          if (!cancelled) {
+            if (exErr) setError(exErr.message);
+            else if (data.session) setHasSession(true);
+          }
+        } else if (tokenHash && (otpType === "recovery" || otpType === "invite" || otpType === "email")) {
+          const { data, error: otpErr } = await sb.auth.verifyOtp({
+            token_hash: tokenHash,
+            type: otpType,
+          });
+          if (!cancelled) {
+            if (otpErr) setError(otpErr.message);
+            else if (data.session) setHasSession(true);
+          }
+        } else {
+          const { data } = await sb.auth.getSession();
+          if (!cancelled && data.session) {
+            setHasSession(true);
+          }
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to verify recovery link.");
+        }
+      } finally {
+        if (!cancelled) setReady(true);
+      }
+    };
+
+    void initRecovery();
+    return () => {
+      cancelled = true;
+      subscription.unsubscribe();
+    };
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -73,6 +145,15 @@ export default function SetPasswordPage() {
           </div>
         )}
 
+        {ready && !hasSession && !done && !error && (
+          <div className="p-3 rounded-[6px] bg-[#FEF3C7] border border-[#FDE68A] text-xs font-bold text-[#78350F] space-y-1">
+            <div>No active recovery session detected.</div>
+            <p className="font-normal">
+              Open this page directly from your password reset / invite email link, or request a fresh reset link on the login screen.
+            </p>
+          </div>
+        )}
+
         {done ? (
           <div className="p-4 rounded-[6px] bg-[#DCFCE7] border border-[#BBF7D0] text-xs font-bold text-[#14532D]">
             Password saved! Redirecting you to Sign in...
@@ -112,11 +193,16 @@ export default function SetPasswordPage() {
             </div>
             <button
               type="submit"
-              disabled={!ready || loading}
+              disabled={!ready || !hasSession || loading}
               className="w-full py-2.5 rounded-[6px] bg-[#0037B0] disabled:opacity-60 text-white text-sm font-bold"
             >
               {loading ? "Saving..." : "Save Password"}
             </button>
+            <div className="text-center">
+              <Link href="/login" className="text-xs font-bold text-[#0037B0] hover:underline">
+                Back to Sign in
+              </Link>
+            </div>
           </form>
         )}
       </div>

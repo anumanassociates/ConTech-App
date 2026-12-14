@@ -81,7 +81,9 @@ export default function MobileLoginPage() {
       setError(res.error ?? "Failed to send reset link");
       return;
     }
-    setInfo(`Reset link sent to ${email}.`);
+    setInfo(
+      `Reset request submitted for ${email}. Check Inbox & Spam (Supabase built-in SMTP is rate-limited to 2/hr unless custom SMTP is configured).`
+    );
   };
 
   return (

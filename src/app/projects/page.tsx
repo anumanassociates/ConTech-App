@@ -23,9 +23,18 @@ const WBS_MODE_LABELS: Record<WbsMode, string> = {
 };
 
 export default function ProjectsPage() {
-  const { projects, projectMembers, currentUser, createProject, deleteProject } = useApp();
+  const {
+    projects,
+    projectMembers,
+    currentUser,
+    isHydrated,
+    hasProjectAccess,
+    createProject,
+    deleteProject,
+  } = useApp();
   const [search, setSearch] = useState("");
   const [showCreate, setShowCreate] = useState(false);
+  const [actionError, setActionError] = useState("");
 
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
@@ -54,10 +63,11 @@ export default function ProjectsPage() {
         p.location.toLowerCase().includes(search.toLowerCase())
     );
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!code.trim() || !name.trim()) return;
-    createProject({
+    setActionError("");
+    const res = await createProject({
       code: code.trim(),
       name: name.trim(),
       clientName: clientName.trim() || "Client",
@@ -68,6 +78,10 @@ export default function ProjectsPage() {
       startDate,
       endDate,
     });
+    if (!res.ok) {
+      setActionError(res.error ?? "Failed to create project.");
+      return;
+    }
     setCode("");
     setName("");
     setClientName("");
@@ -99,6 +113,15 @@ export default function ProjectsPage() {
           )}
         </div>
 
+        {actionError && (
+          <div className="p-3 rounded-[6px] bg-[#FFDAD6] border border-[#FCA5A5] text-xs font-bold text-[#93000A] flex items-center justify-between">
+            <span>{actionError}</span>
+            <button type="button" onClick={() => setActionError("")} className="underline ml-4">
+              Dismiss
+            </button>
+          </div>
+        )}
+
         <div className="relative max-w-md">
           <Search className="w-4 h-4 text-[#747686] absolute left-3 top-2.5" />
           <input
@@ -110,7 +133,16 @@ export default function ProjectsPage() {
           />
         </div>
 
-        {filtered.length === 0 ? (
+        {!isHydrated ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {[1, 2].map((i) => (
+              <div
+                key={i}
+                className="h-44 rounded-[8px] border border-[#C4C5D7] bg-[#FFFFFF] animate-pulse p-5"
+              />
+            ))}
+          </div>
+        ) : filtered.length === 0 ? (
           <div className="bg-[#FFFFFF] border border-dashed border-[#C4C5D7] rounded-[8px] p-12 text-center space-y-2">
             <h2 className="font-headline font-bold text-base text-[#191C1E]">
               {allowedProjectIds.size === 0 && currentUser?.role !== "admin"
@@ -190,16 +222,24 @@ export default function ProjectsPage() {
                   <ArrowRight className="w-4 h-4" />
                 </Link>
                 <div className="flex items-center gap-3">
-                  <Link
-                    href={`/projects/${p.id}/setup`}
-                    className="text-xs font-bold text-[#434655] hover:text-[#191C1E]"
-                  >
-                    Setup
-                  </Link>
+                  {hasProjectAccess(p.id, "projectSetup", "view") && (
+                    <Link
+                      href={`/projects/${p.id}/setup`}
+                      className="text-xs font-bold text-[#434655] hover:text-[#191C1E]"
+                    >
+                      Setup
+                    </Link>
+                  )}
                   {currentUser?.role === "admin" && (
                     <button
                       type="button"
-                      onClick={() => deleteProject(p.id)}
+                      onClick={async () => {
+                        setActionError("");
+                        const res = await deleteProject(p.id);
+                        if (!res.ok) {
+                          setActionError(res.error ?? "Failed to delete project.");
+                        }
+                      }}
                       title="Delete project (Admin only)"
                       className="p-1.5 rounded-[6px] text-[#747686] hover:text-[#BA1A1A] hover:bg-[#FFDAD6]"
                     >

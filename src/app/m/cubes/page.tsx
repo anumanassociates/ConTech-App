@@ -10,7 +10,13 @@ import { getSampleDueSummary } from "@/lib/cubeRules";
 
 function MobileCubesInner() {
   const searchParams = useSearchParams();
-  const { projects, cubeSamples, currentUser } = useApp();
+  const {
+    projects,
+    cubeSamples,
+    currentUser,
+    hasProjectAccess,
+    isProjectContractorMember,
+  } = useApp();
   const projectId = searchParams.get("projectId") ?? projects[0]?.id ?? "";
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
   const [tab, setTab] = useState<"due" | "7" | "14" | "28" | "core">("due");
@@ -23,14 +29,18 @@ function MobileCubesInner() {
     );
   }
 
-  const isContractor =
-    currentUser.role === "contractor_engineer" ||
-    currentUser.role === "pm_contractor";
-  const canRegister =
-    currentUser.role === "qc_inspector" ||
-    currentUser.role === "qc_lead" ||
-    currentUser.role === "pm_qc" ||
-    currentUser.role === "admin";
+  if (!hasProjectAccess(project.id, "cube", "view")) {
+    return (
+      <MobileShell title="Cube Tests" backHref="/m" projectId={project.id}>
+        <div className="p-3 rounded-[6px] bg-[#FFDAD6] text-xs font-bold text-[#93000A]">
+          Access restricted: Your project group does not include Cube Testing access.
+        </div>
+      </MobileShell>
+    );
+  }
+
+  const isContractor = isProjectContractorMember(project.id);
+  const canRegister = hasProjectAccess(project.id, "cube", "create") && !isContractor;
 
   const scoped = cubeSamples
     .filter((s) => s.projectId === project.id)

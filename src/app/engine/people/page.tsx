@@ -34,6 +34,7 @@ export default function EngineCompanyPeoplePage() {
   } = useApp();
   const [showAdd, setShowAdd] = useState(false);
   const [editingPerson, setEditingPerson] = useState<CompanyPerson | null>(null);
+  const [editNewPassword, setEditNewPassword] = useState("");
   const [showInvite, setShowInvite] = useState(false);
   const [inviteBanner, setInviteBanner] = useState("");
 
@@ -52,15 +53,23 @@ export default function EngineCompanyPeoplePage() {
   const [invOrgId, setInvOrgId] = useState("");
   const [invRole, setInvRole] = useState<UserRole>("contractor_engineer");
 
+  const pickOrgForRole = (r: UserRole) => {
+    const targetType =
+      r === "contractor_engineer" || r === "pm_contractor"
+        ? "contractor"
+        : "qc_team";
+    return orgs.find((o) => o.type === targetType)?.id ?? orgs[0]?.id ?? "";
+  };
+
   const resolvedOrgId = orgs.some((o) => o.id === orgId)
     ? orgId
-    : orgs[0]?.id ?? "";
+    : pickOrgForRole(role);
   const resolvedInvProjectId = projects.some((p) => p.id === invProjectId)
     ? invProjectId
     : projects[0]?.id ?? "";
   const resolvedInvOrgId = orgs.some((o) => o.id === invOrgId)
     ? invOrgId
-    : orgs[0]?.id ?? "";
+    : pickOrgForRole(invRole);
 
   const handleAddPerson = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,13 +93,15 @@ export default function EngineCompanyPeoplePage() {
       initialPassword
     );
     if (res.message) setInviteBanner(res.message);
-    setShowAdd(false);
-    setEmployeeId("");
-    setFirstName("");
-    setLastName("");
-    setPhone("");
-    setEmail("");
-    setInitialPassword("");
+    if (res.ok) {
+      setShowAdd(false);
+      setEmployeeId("");
+      setFirstName("");
+      setLastName("");
+      setPhone("");
+      setEmail("");
+      setInitialPassword("");
+    }
   };
 
   const formatCompanyRole = (r: UserRole) => {
@@ -102,23 +113,33 @@ export default function EngineCompanyPeoplePage() {
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingPerson) return;
-    const res = await updatePerson(editingPerson.id, {
-      orgId: editingPerson.orgId,
-      employeeId: editingPerson.employeeId,
-      firstName: editingPerson.firstName,
-      lastName: editingPerson.lastName,
-      phone: editingPerson.phone,
-      email: editingPerson.email,
-      designation: editingPerson.designation,
-      department: editingPerson.department,
-      role: editingPerson.role,
-    });
+    const nextOrgId = pickOrgForRole(editingPerson.role) || editingPerson.orgId;
+    const res = await updatePerson(
+      editingPerson.id,
+      {
+        orgId: nextOrgId,
+        employeeId: editingPerson.employeeId,
+        firstName: editingPerson.firstName,
+        lastName: editingPerson.lastName,
+        phone: editingPerson.phone,
+        email: editingPerson.email,
+        designation: editingPerson.designation,
+        department: editingPerson.department,
+        role: editingPerson.role,
+      },
+      editNewPassword.trim() || undefined
+    );
     if (!res.ok) {
       setInviteBanner(`Could not update person: ${res.error}`);
     } else {
-      setInviteBanner(`Updated ${editingPerson.firstName} ${editingPerson.lastName}.`);
+      setInviteBanner(
+        editNewPassword.trim()
+          ? `Updated ${editingPerson.firstName} ${editingPerson.lastName} & reset password.`
+          : `Updated ${editingPerson.firstName} ${editingPerson.lastName}.`
+      );
+      setEditingPerson(null);
+      setEditNewPassword("");
     }
-    setEditingPerson(null);
   };
 
   return (
@@ -136,24 +157,26 @@ export default function EngineCompanyPeoplePage() {
           <h1 className="font-headline font-bold text-[24px] text-[#191C1E]">
             Company People
           </h1>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowInvite(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] border border-[#006A63] text-[#006A63] hover:bg-[#99EFE5]/30 text-xs font-bold"
-            >
-              <KeyRound className="w-4 h-4" />
-              Generate Invite Code
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowAdd(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[6px] bg-[#0037B0] hover:bg-[#1D4ED8] text-white text-xs font-bold"
-            >
-              <Plus className="w-4 h-4" />
-              Add People
-            </button>
-          </div>
+          {currentUser?.role === "admin" && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowInvite(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[6px] border border-[#006A63] text-[#006A63] hover:bg-[#99EFE5]/30 text-xs font-bold"
+              >
+                <KeyRound className="w-4 h-4" />
+                Generate Invite Code
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAdd(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[6px] bg-[#0037B0] hover:bg-[#1D4ED8] text-white text-xs font-bold"
+              >
+                <Plus className="w-4 h-4" />
+                Add People
+              </button>
+            </div>
+          )}
         </div>
 
         {inviteBanner && (
@@ -223,7 +246,10 @@ export default function EngineCompanyPeoplePage() {
                     <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
                       <button
                         type="button"
-                        onClick={() => setEditingPerson(p)}
+                        onClick={() => {
+                          setEditingPerson(p);
+                          setEditNewPassword("");
+                        }}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[4px] text-[11px] font-bold border border-[#C4C5D7] text-[#191C1E] hover:bg-[#F2F4F6]"
                       >
                         <Pencil className="w-3 h-3" />
@@ -256,35 +282,7 @@ export default function EngineCompanyPeoplePage() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {inviteCodes.map((c) => {
               const org = orgs.find((o) => o.id === c.orgId);
-              const formatCompanyRole = (r: UserRole) => {
-    if (r === "admin") return "Admin";
-    if (r === "contractor_engineer" || r === "pm_contractor") return "Contractor";
-    return "Employee";
-  };
-
-  const handleSaveEdit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingPerson) return;
-    const res = await updatePerson(editingPerson.id, {
-      orgId: editingPerson.orgId,
-      employeeId: editingPerson.employeeId,
-      firstName: editingPerson.firstName,
-      lastName: editingPerson.lastName,
-      phone: editingPerson.phone,
-      email: editingPerson.email,
-      designation: editingPerson.designation,
-      department: editingPerson.department,
-      role: editingPerson.role,
-    });
-    if (!res.ok) {
-      setInviteBanner(`Could not update person: ${res.error}`);
-    } else {
-      setInviteBanner(`Updated ${editingPerson.firstName} ${editingPerson.lastName}.`);
-    }
-    setEditingPerson(null);
-  };
-
-  return (
+              return (
                 <div
                   key={c.id}
                   className="p-3 rounded-[6px] border border-[#C4C5D7] bg-[#F7F9FB] flex items-center justify-between"
@@ -494,6 +492,14 @@ export default function EngineCompanyPeoplePage() {
                 onChange={(e) =>
                   setEditingPerson({ ...editingPerson, email: e.target.value })
                 }
+                className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+              />
+              <input
+                type="text"
+                minLength={6}
+                placeholder="Reset Password (optional, min 6 chars)"
+                value={editNewPassword}
+                onChange={(e) => setEditNewPassword(e.target.value)}
                 className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
               />
               <div className="grid grid-cols-2 gap-2.5">

@@ -12,7 +12,7 @@ import { getRfiLocationDisplay } from "@/lib/wbs";
 
 function MobileAssignedInner() {
   const searchParams = useSearchParams();
-  const { projects, rfis, currentUser } = useApp();
+  const { projects, rfis, currentUser, hasProjectAccess } = useApp();
   const projectId = searchParams.get("projectId") ?? projects[0]?.id ?? "";
   const project = projects.find((p) => p.id === projectId) ?? projects[0];
 
@@ -27,6 +27,7 @@ function MobileAssignedInner() {
   const isAdminOrManagement =
     currentUser.role === "admin" ||
     currentUser.role === "pm_qc" ||
+    hasProjectAccess(project.id, "qcQueue", "view") ||
     currentUser.department === "Management" ||
     currentUser.department === "CXO" ||
     currentUser.department === "PM";

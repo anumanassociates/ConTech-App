@@ -32,25 +32,35 @@ export function MobileShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { isCloudConnected, currentUser, orgs, people, rfis, signInAsPerson, signOut } = useApp();
+  const {
+    isCloudConnected,
+    isHydrated,
+    tenant,
+    currentUser,
+    orgs,
+    people,
+    rfis,
+    signInAsPerson,
+    signOut,
+    hasProjectAccess,
+    isProjectContractorMember,
+  } = useApp();
   const [showAlerts, setShowAlerts] = useState(false);
   const [showUsers, setShowUsers] = useState(false);
 
   useEffect(() => {
-    if (isCloudConnected && !currentUser) {
+    if (isCloudConnected && isHydrated && !currentUser) {
       router.replace("/m/login");
     }
-  }, [isCloudConnected, currentUser, router]);
+  }, [isCloudConnected, isHydrated, currentUser, router]);
 
   const notifications = rfis
     .filter((r) => {
       if (!currentUser) return false;
       if (projectId && r.projectId !== projectId) return false;
-      if (
-        currentUser.role === "contractor_engineer" ||
-        currentUser.role === "pm_contractor"
-      ) {
-        return r.contractorOrgId === currentUser.orgId;
+      if (!hasProjectAccess(r.projectId, "rfi", "view")) return false;
+      if (isProjectContractorMember(r.projectId)) {
+        return r.contractorOrgId === currentUser.orgId || r.createdByPersonId === currentUser.id;
       }
       return true;
     })
@@ -105,11 +115,11 @@ export function MobileShell({
             <div className="min-w-0">
               <div className="font-headline font-bold text-base text-[#191C1E] truncate flex items-center gap-2">
                 <span>{title}</span>
-                {orgs[0]?.logoUrl && (
+                {(tenant?.logoUrl || orgs[0]?.logoUrl) && (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
-                    src={orgs[0].logoUrl}
-                    alt={orgs[0].name}
+                    src={tenant?.logoUrl ?? orgs[0]?.logoUrl}
+                    alt={tenant?.name ?? orgs[0]?.name ?? "Company"}
                     className="h-5 max-w-[72px] object-contain"
                   />
                 )}
@@ -256,10 +266,11 @@ export function MobileShell({
             </Link>
             <Link
               href={
-                currentUser?.role === "qc_inspector"
-                  ? "/m/assigned"
-                  : currentUser?.role === "qc_lead"
+                projectId && hasProjectAccess(projectId, "qcQueue", "view")
                   ? "/m/assign"
+                  : currentUser?.role === "qc_inspector" ||
+                    (projectId && hasProjectAccess(projectId, "rfi", "edit") && !isProjectContractorMember(projectId))
+                  ? "/m/assigned"
                   : "/m/rfis"
               }
               className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-bold ${
@@ -269,7 +280,8 @@ export function MobileShell({
                   : "text-[#434655]"
               }`}
             >
-              {currentUser?.role === "qc_inspector" ? (
+              {currentUser?.role === "qc_inspector" ||
+              (projectId && hasProjectAccess(projectId, "rfi", "edit") && !isProjectContractorMember(projectId)) ? (
                 <UserCheck className="w-4 h-4" />
               ) : (
                 <ShieldCheck className="w-4 h-4" />
