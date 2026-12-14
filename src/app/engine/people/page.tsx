@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { ChevronRight, KeyRound, Pencil, Plus, X } from "lucide-react";
+import { ChevronRight, KeyRound, Pencil, Plus, Trash2, X } from "lucide-react";
 import { WebShell } from "@/components/WebShell";
 import { useApp } from "@/lib/store/AppContext";
 import { CompanyPerson, Department, UserRole } from "@/lib/types";
@@ -30,6 +30,7 @@ export default function EngineCompanyPeoplePage() {
     addPerson,
     updatePerson,
     togglePersonStatus,
+    deletePerson,
     createInviteCode,
   } = useApp();
   const [showAdd, setShowAdd] = useState(false);
@@ -37,6 +38,7 @@ export default function EngineCompanyPeoplePage() {
   const [editNewPassword, setEditNewPassword] = useState("");
   const [showInvite, setShowInvite] = useState(false);
   const [inviteBanner, setInviteBanner] = useState("");
+  const [bannerIsError, setBannerIsError] = useState(false);
 
   const [employeeId, setEmployeeId] = useState("");
   const [firstName, setFirstName] = useState("");
@@ -92,7 +94,10 @@ export default function EngineCompanyPeoplePage() {
       },
       initialPassword
     );
-    if (res.message) setInviteBanner(res.message);
+    if (res.message) {
+      setBannerIsError(!res.ok);
+      setInviteBanner(res.message);
+    }
     if (res.ok) {
       setShowAdd(false);
       setEmployeeId("");
@@ -101,6 +106,8 @@ export default function EngineCompanyPeoplePage() {
       setPhone("");
       setEmail("");
       setInitialPassword("");
+    } else {
+      setShowAdd(false);
     }
   };
 
@@ -130,8 +137,10 @@ export default function EngineCompanyPeoplePage() {
       editNewPassword.trim() || undefined
     );
     if (!res.ok) {
+      setBannerIsError(true);
       setInviteBanner(`Could not update person: ${res.error}`);
     } else {
+      setBannerIsError(false);
       setInviteBanner(
         editNewPassword.trim()
           ? `Updated ${editingPerson.firstName} ${editingPerson.lastName} & reset password.`
@@ -180,12 +189,21 @@ export default function EngineCompanyPeoplePage() {
         </div>
 
         {inviteBanner && (
-          <div className="p-3 rounded-[6px] bg-[#E0F2FE] border border-[#BAE6FD] text-xs font-bold text-[#0C4A6E] flex items-center justify-between">
+          <div
+            className={`p-3 rounded-[6px] border text-xs font-bold flex items-center justify-between ${
+              bannerIsError
+                ? "bg-[#FFDAD6] border-[#FCA5A5] text-[#93000A]"
+                : "bg-[#E0F2FE] border-[#BAE6FD] text-[#0C4A6E]"
+            }`}
+          >
             <span>{inviteBanner}</span>
             <button
               type="button"
-              onClick={() => setInviteBanner("")}
-              className="text-[#0C4A6E] underline ml-4"
+              onClick={() => {
+                setInviteBanner("");
+                setBannerIsError(false);
+              }}
+              className="underline ml-4"
             >
               Dismiss
             </button>
@@ -257,7 +275,13 @@ export default function EngineCompanyPeoplePage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => togglePersonStatus(p.id)}
+                        onClick={async () => {
+                          const res = await togglePersonStatus(p.id);
+                          if (!res.ok && res.error) {
+                            setBannerIsError(true);
+                            setInviteBanner(res.error);
+                          }
+                        }}
                         className={`px-2.5 py-1 rounded-[4px] text-[11px] font-bold border ${
                           p.status === "Active"
                             ? "border-[#BA1A1A] text-[#BA1A1A] hover:bg-[#FFDAD6]"
@@ -266,6 +290,33 @@ export default function EngineCompanyPeoplePage() {
                       >
                         {p.status === "Active" ? "Make In-Active" : "Activate"}
                       </button>
+                      {p.id !== currentUser.id && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (
+                              !window.confirm(
+                                `Delete ${p.firstName} ${p.lastName} (${p.email}) permanently?`
+                              )
+                            ) {
+                              return;
+                            }
+                            const res = await deletePerson(p.id);
+                            if (!res.ok) {
+                              setBannerIsError(true);
+                              setInviteBanner(res.error ?? "Failed to delete person.");
+                            } else {
+                              setBannerIsError(false);
+                              setInviteBanner(`Deleted ${p.firstName} ${p.lastName}.`);
+                            }
+                          }}
+                          title="Delete person (Admin only)"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-[4px] text-[11px] font-bold border border-[#BA1A1A] text-[#BA1A1A] hover:bg-[#FFDAD6]"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Delete
+                        </button>
+                      )}
                     </td>
                   )}
                 </tr>

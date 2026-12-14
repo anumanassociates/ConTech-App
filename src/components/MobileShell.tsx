@@ -42,11 +42,17 @@ export function MobileShell({
     rfis,
     signInAsPerson,
     signOut,
+    changePassword,
     hasProjectAccess,
     isProjectContractorMember,
   } = useApp();
   const [showAlerts, setShowAlerts] = useState(false);
   const [showUsers, setShowUsers] = useState(false);
+  const [showPwdModal, setShowPwdModal] = useState(false);
+  const [newPwd, setNewPwd] = useState("");
+  const [confirmPwd, setConfirmPwd] = useState("");
+  const [pwdMsg, setPwdMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pwdSaving, setPwdSaving] = useState(false);
 
   useEffect(() => {
     if (isCloudConnected && isHydrated && !currentUser) {
@@ -186,6 +192,21 @@ export function MobileShell({
                 </div>
               </>
             )}
+            {isCloudConnected && currentUser && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUsers(false);
+                  setNewPwd("");
+                  setConfirmPwd("");
+                  setPwdMsg(null);
+                  setShowPwdModal(true);
+                }}
+                className="w-full text-center text-xs font-bold text-[#191C1E] py-1.5 border-b border-[#ECEEF0] mb-1"
+              >
+                Change password
+              </button>
+            )}
             <button
               type="button"
               onClick={async () => {
@@ -251,6 +272,80 @@ export function MobileShell({
         <main className={`flex-1 p-4 ${hideBottomNav ? "pb-24" : "pb-20"}`}>
           {children}
         </main>
+
+        {/* Change Own Password Sheet */}
+        {showPwdModal && currentUser && (
+          <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
+            <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] max-w-sm w-full p-4 space-y-3">
+              <div className="font-headline font-bold text-base text-[#191C1E]">
+                Change Password
+              </div>
+              {pwdMsg && (
+                <div
+                  className={`p-2 rounded border text-xs font-bold ${
+                    pwdMsg.ok
+                      ? "bg-[#DCFCE7] border-[#BBF7D0] text-[#14532D]"
+                      : "bg-[#FFDAD6] border-[#FCA5A5] text-[#93000A]"
+                  }`}
+                >
+                  {pwdMsg.text}
+                </div>
+              )}
+              <input
+                type="password"
+                minLength={6}
+                placeholder="New password (min 6 chars)"
+                value={newPwd}
+                onChange={(e) => setNewPwd(e.target.value)}
+                className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+              />
+              <input
+                type="password"
+                minLength={6}
+                placeholder="Confirm new password"
+                value={confirmPwd}
+                onChange={(e) => setConfirmPwd(e.target.value)}
+                className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPwdModal(false)}
+                  className="px-3 py-1.5 rounded border border-[#C4C5D7] text-xs font-bold"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  disabled={pwdSaving}
+                  onClick={async () => {
+                    if (newPwd.trim().length < 6) {
+                      setPwdMsg({ ok: false, text: "Min 6 characters." });
+                      return;
+                    }
+                    if (newPwd !== confirmPwd) {
+                      setPwdMsg({ ok: false, text: "Passwords do not match." });
+                      return;
+                    }
+                    setPwdSaving(true);
+                    const res = await changePassword(newPwd);
+                    setPwdSaving(false);
+                    if (!res.ok) {
+                      setPwdMsg({ ok: false, text: res.error ?? "Failed." });
+                      return;
+                    }
+                    setPwdMsg({ ok: true, text: "Password updated!" });
+                    setNewPwd("");
+                    setConfirmPwd("");
+                  }}
+                  className="px-3 py-1.5 rounded bg-[#0037B0] text-white text-xs font-bold disabled:opacity-60"
+                >
+                  {pwdSaving ? "Saving..." : "Update"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Bottom Tab Bar */}
         {!hideBottomNav && (

@@ -123,6 +123,7 @@ interface AppContextValue extends AppState {
   }) => Promise<{ ok: boolean; error?: string; needsVerification?: boolean }>;
   signOut: () => Promise<void>;
   resetPassword: (email: string) => Promise<{ ok: boolean; error?: string }>;
+  changePassword: (newPassword: string) => Promise<{ ok: boolean; error?: string }>;
   createProject: (
     p: Omit<Project, "id" | "modules" | "slaConfig" | "pmName" | "wbsMode"> & {
       wbsMode?: WbsMode;
@@ -145,6 +146,7 @@ interface AppContextValue extends AppState {
     logoUrl?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
   togglePersonStatus: (personId: string) => Promise<{ ok: boolean; error?: string }>;
+  deletePerson: (personId: string) => Promise<{ ok: boolean; error?: string }>;
   toggleProjectMember: (
     projectId: string,
     personId: string
@@ -685,6 +687,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return { ok: true };
   };
 
+  const changePassword: AppContextValue["changePassword"] = async (newPassword) => {
+    const clean = newPassword.trim();
+    if (clean.length < 6) {
+      return { ok: false, error: "Password must be at least 6 characters." };
+    }
+    const sb = getSupabaseClient();
+    if (!isSupabaseConfigured() || !sb) {
+      return { ok: false, error: "Changing password requires live Supabase Auth." };
+    }
+    const { error } = await sb.auth.updateUser({ password: clean });
+    if (error) return { ok: false, error: error.message };
+    return { ok: true };
+  };
+
   const createProject: AppContextValue["createProject"] = async (p) => {
     if (currentUser?.role !== "admin") {
       return { ok: false, error: "Only Admin can create projects." };
@@ -813,11 +829,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             redirectTo,
           }),
         });
-        const data = (await resp.json()) as {
+        const data = (await resp.json().catch(() => ({}))) as {
           invited?: boolean;
           authUserId?: string;
           message?: string;
+          error?: string;
         };
+        if (!resp.ok || !data.invited) {
+          // Roll back directory insert so broken login-less rows aren't left behind
+          await sb.from("company_people").delete().eq("id", person.id);
+          setState((s) => ({
+            ...s,
+            people: s.people.filter((existing) => existing.id !== person.id),
+          }));
+          return {
+            ok: false,
+            message:
+              data.message ??
+              data.error ??
+              "Could not create authentication login for this person.",
+          };
+        }
         if (data.authUserId) {
           await sb
             .from("company_people")
@@ -825,8 +857,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             .eq("id", person.id);
         }
         return { ok: true, message: data.message };
-      } catch {
-        return { ok: true, message: "Person added to directory." };
+      } catch (err) {
+        await sb.from("company_people").delete().eq("id", person.id);
+        setState((s) => ({
+          ...s,
+          people: s.people.filter((existing) => existing.id !== person.id),
+        }));
+        return {
+          ok: false,
+          message:
+            err instanceof Error
+              ? err.message
+              : "Network error while creating authentication account.",
+        };
       }
     }
     setState((s) => ({ ...s, people: [...s.people, person] }));
@@ -1006,6 +1049,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       people: s.people.map((p) =>
         p.id === personId ? { ...p, status: nextStatus } : p
       ),
+    }));
+    return { ok: true };
+  };
+
+  const deletePerson: AppContextValue["deletePerson"] = async (personId) => {
+    if (currentUser?.role !== "admin") {
+      return { ok: false, error: "Only Admin can delete company people." };
+    }
+    if (personId === currentUser.id) {
+      return { ok: false, error: "You cannot delete your own Admin account." };
+    }
+    const sb = getSupabaseClient();
+    if (sb) {
+      const sessionRes = await sb.auth.getSession();
+      const accessToken = sessionRes.data.session?.access_token;
+      const resp = await fetch(`/api/admin/users?personId=${encodeURIComponent(personId)}`, {
+        method: "DELETE",
+        headers: {
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
+      });
+      if (!resp.ok) {
+        const body = (await resp.json().catch(() => ({}))) as { error?: string };
+        return { ok: false, error: body.error ?? "Failed to delete person." };
+      }
+    }
+    setState((s) => ({
+      ...s,
+      people: s.people.filter((p) => p.id !== personId),
+      projectMembers: s.projectMembers.filter((m) => m.personId !== personId),
     }));
     return { ok: true };
   };
@@ -2927,12 +3000,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         signUpWithInvite,
         signOut,
         resetPassword,
+        changePassword,
         createProject,
         deleteProject,
         addPerson,
         updatePerson,
         updateCompanyDetails,
         togglePersonStatus,
+        deletePerson,
         toggleProjectMember,
         assignMemberGroup,
         toggleMemberGroup,

@@ -17,6 +17,7 @@ import {
   UserCheck,
   ArrowLeftRight,
   Box,
+  KeyRound,
 } from "lucide-react";
 import { useApp } from "@/lib/store/AppContext";
 
@@ -42,6 +43,7 @@ export function WebShell({
     rfis,
     signInAsPerson,
     signOut,
+    changePassword,
     addDelegation,
     hasProjectAccess,
     hasProjectNodeAccess,
@@ -55,6 +57,11 @@ export function WebShell({
   const [delegateStart, setDelegateStart] = useState(todayIso);
   const [delegateEnd, setDelegateEnd] = useState(todayIso);
   const [delegateError, setDelegateError] = useState("");
+  const [showPwdModal, setShowPwdModal] = useState(false);
+  const [newPwd, setNewPwd] = useState("");
+  const [confirmPwd, setConfirmPwd] = useState("");
+  const [pwdMsg, setPwdMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pwdSaving, setPwdSaving] = useState(false);
 
   const project = projectId ? projects.find((p) => p.id === projectId) : undefined;
   const qcPeople = people.filter((p) => {
@@ -319,7 +326,23 @@ export function WebShell({
                     </div>
                   </>
                 )}
-                <div className={!isCloudConnected ? "border-t border-[#ECEEF0] mt-1 pt-1" : ""}>
+                <div className={!isCloudConnected ? "border-t border-[#ECEEF0] mt-1 pt-1" : "space-y-1"}>
+                  {isCloudConnected && currentUser && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowSwitcher(false);
+                        setNewPwd("");
+                        setConfirmPwd("");
+                        setPwdMsg(null);
+                        setShowPwdModal(true);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 text-xs font-bold text-[#191C1E] hover:bg-[#F2F4F6] rounded-[6px]"
+                    >
+                      <KeyRound className="w-3.5 h-3.5 text-[#0037B0]" />
+                      Change password
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={async () => {
@@ -574,6 +597,85 @@ export function WebShell({
                 className="px-4 py-2 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold"
               >
                 Save delegation
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Change Own Password Modal */}
+      {showPwdModal && currentUser && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+          <div className="bg-[#FFFFFF] border border-[#C4C5D7] rounded-[8px] max-w-sm w-full p-5 space-y-4">
+            <h3 className="font-headline font-bold text-lg text-[#191C1E]">
+              Change Password
+            </h3>
+            <p className="text-xs text-[#434655]">
+              Update the sign-in password for <strong>{currentUser.email}</strong>.
+            </p>
+            {pwdMsg && (
+              <div
+                className={`p-2.5 rounded-[6px] border text-xs font-bold ${
+                  pwdMsg.ok
+                    ? "bg-[#DCFCE7] border-[#BBF7D0] text-[#14532D]"
+                    : "bg-[#FFDAD6] border-[#FCA5A5] text-[#93000A]"
+                }`}
+              >
+                {pwdMsg.text}
+              </div>
+            )}
+            <div className="space-y-3">
+              <input
+                type="password"
+                minLength={6}
+                placeholder="New password (min 6 chars)"
+                value={newPwd}
+                onChange={(e) => setNewPwd(e.target.value)}
+                className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+              />
+              <input
+                type="password"
+                minLength={6}
+                placeholder="Confirm new password"
+                value={confirmPwd}
+                onChange={(e) => setConfirmPwd(e.target.value)}
+                className="w-full px-3 py-2 rounded-[6px] border border-[#C4C5D7] text-sm"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowPwdModal(false)}
+                className="px-4 py-2 rounded-[6px] border border-[#C4C5D7] text-xs font-bold text-[#434655]"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={pwdSaving}
+                onClick={async () => {
+                  if (newPwd.trim().length < 6) {
+                    setPwdMsg({ ok: false, text: "Password must be at least 6 characters." });
+                    return;
+                  }
+                  if (newPwd !== confirmPwd) {
+                    setPwdMsg({ ok: false, text: "Passwords do not match." });
+                    return;
+                  }
+                  setPwdSaving(true);
+                  const res = await changePassword(newPwd);
+                  setPwdSaving(false);
+                  if (!res.ok) {
+                    setPwdMsg({ ok: false, text: res.error ?? "Failed to update password." });
+                    return;
+                  }
+                  setPwdMsg({ ok: true, text: "Password updated! Use it next time you sign in." });
+                  setNewPwd("");
+                  setConfirmPwd("");
+                }}
+                className="px-4 py-2 rounded-[6px] bg-[#0037B0] text-white text-xs font-bold disabled:opacity-60"
+              >
+                {pwdSaving ? "Saving..." : "Update Password"}
               </button>
             </div>
           </div>

@@ -87,8 +87,8 @@ export async function POST(req: Request) {
         });
         if (error) {
           return NextResponse.json(
-            { invited: false, message: `Auth creation failed: ${error.message}` },
-            { status: 200 }
+            { invited: false, error: error.message, message: `Auth creation failed: ${error.message}` },
+            { status: 400 }
           );
         }
         return NextResponse.json({
@@ -103,6 +103,7 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           invited: false,
+          error: "SUPABASE_SERVICE_ROLE_KEY is missing.",
           message:
             "SUPABASE_SERVICE_ROLE_KEY is not configured. Add it in .env.local / Vercel or supply an Initial Password.",
         },
@@ -121,9 +122,39 @@ export async function POST(req: Request) {
       });
 
       if (error) {
+        // If auth account already existed from an earlier attempt, sync password & confirm email
+        if (/already.*registered|exists/i.test(error.message)) {
+          const { data: listData } = await adminClient.auth.admin.listUsers({
+            page: 1,
+            perPage: 1000,
+          });
+          const existingAuth = listData?.users?.find(
+            (u) => u.email?.toLowerCase() === cleanEmail
+          );
+          if (existingAuth) {
+            const { error: updErr } = await adminClient.auth.admin.updateUserById(
+              existingAuth.id,
+              {
+                password,
+                email_confirm: true,
+                user_metadata: {
+                  first_name: firstName ?? "",
+                  last_name: lastName ?? "",
+                },
+              }
+            );
+            if (!updErr) {
+              return NextResponse.json({
+                invited: true,
+                authUserId: existingAuth.id,
+                message: `Existing login synced and password updated for ${cleanEmail}.`,
+              });
+            }
+          }
+        }
         return NextResponse.json(
-          { invited: false, message: error.message },
-          { status: 200 }
+          { invited: false, error: error.message, message: error.message },
+          { status: 400 }
         );
       }
 
@@ -141,8 +172,8 @@ export async function POST(req: Request) {
 
     if (error) {
       return NextResponse.json(
-        { invited: false, message: error.message },
-        { status: 200 }
+        { invited: false, error: error.message, message: error.message },
+        { status: 400 }
       );
     }
 
